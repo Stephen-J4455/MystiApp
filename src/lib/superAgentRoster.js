@@ -1001,6 +1001,7 @@ export const updateSubAgentOrderStatus = async (orderId, status) => {
 // Mirrors the admin Wallet screen's presentation, so the same movement reads
 // the same way to both parties. Keys are lower-cased on lookup.
 const LEDGER_REASON_LABELS = {
+  storefront_commission_transfer: "Storefront commission transfer",
   wallet_topup: "Wallet top-up",
   // The two halves of ONE sub-agent top-up. The super agent's side is real
   // money entering the wallet they hold; the sub-agent's side is the mirrored

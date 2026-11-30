@@ -11,6 +11,7 @@ import { copyToClipboard } from "../lib/clipboard";
 import { getProviderDisplayName } from "../lib/providerDisplay";
 import {
   loadStorefront, loadStoreOrders, loadTierCatalog, orderPageSize, pesewasToCedis, resolveStoreOrder,
+  loadCommissionWallet, requestCommissionWithdrawal, transferCommission,
   deleteStorefront, saveStorefront, saveStoreTierSelection, saveStoreTier, saveTierItem, selectedStoreTier, storeLink,
   defaultBranding, isStoreColor, safeStoreUrl, storeColors, storeContacts, storeIcons, storeTemplates, storeThemes,
 } from "../lib/storefront";
@@ -139,10 +140,6 @@ function bundleLabel(item) {
   return `${item.network} · ${item.bundle}`;
 }
 
-function pricedLabel(item) {
-  return `${bundleLabel(item)} · GH₵${pesewasToCedis(item.price_pesewas)}`;
-}
-
 function replaceRow(rows, updated) {
   return rows.some((row) => row.id === updated.id)
     ? rows.map((row) => row.id === updated.id ? updated : row)
@@ -204,7 +201,7 @@ function PricingTiers({ tiers, items, saving, onSaveTier, onSaveItem }) {
       <Note>Archiving a tier hides its storefront offers.</Note>
       <PrimaryButton title={tier.id ? "Save tier" : "Create tier"} loading={saving === "tier"} disabled={Boolean(saving)} onPress={saveTier} />
       {tier.id && <>
-        {!item && <SecondaryButton title="Price a catalog bundle" icon="add-outline" onPress={() => {
+        {!item && <SecondaryButton title="Add package" icon="add-outline" onPress={() => {
           if (saving) return;
           setItem(emptyItem);
           setSearch("");
@@ -231,11 +228,125 @@ function PricingTiers({ tiers, items, saving, onSaveTier, onSaveItem }) {
             <SecondaryButton title="Cancel" onPress={() => { if (!saving) setItem(null); }} />
           </View>
         </Panel>}
-        {tierItems.map((row) => <SecondaryButton key={row.id}
-          title={`${pricedLabel(row)}${row.active ? "" : " · Hidden"}`}
-          onPress={() => { if (!saving) setItem({ ...row, price: pesewasToCedis(row.price_pesewas) }); }} />)}
+        {!!tierItems.length && <Panel title="Storefront packages">
+          <View style={styles.packageRow}>
+            <View style={styles.packageName}><Note>Package</Note></View>
+            <View style={styles.packagePrice}><Note>Price</Note></View>
+            <View style={styles.packageAction}><Note>Action</Note></View>
+          </View>
+          {tierItems.map((row) => <View key={row.id} style={styles.packageRow}>
+            <View style={styles.packageName}><Note>{bundleLabel(row)}{row.active ? "" : " · Hidden"}</Note></View>
+            <View style={styles.packagePrice}><Note>GH₵{pesewasToCedis(row.price_pesewas)}</Note></View>
+            <View style={styles.packageAction}>
+              <SecondaryButton title="Edit" disabled={Boolean(saving)}
+                onPress={() => setItem({ ...row, price: pesewasToCedis(row.price_pesewas) })} />
+            </View>
+          </View>)}
+        </Panel>}
       </>}
     </Panel>}
+  </Panel>;
+}
+
+function CommissionWallet({ ownerId }) {
+  const { showError, showSuccess } = useNotification();
+  const [wallet, setWallet] = useState(null);
+  const [error, setError] = useState("");
+  const [amount, setAmount] = useState("");
+  const [phone, setPhone] = useState("");
+  const [saving, setSaving] = useState(null);
+  const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const lock = useRef(false);
+  const transferIntent = useRef(null);
+  const refresh = useCallback(async () => {
+    try {
+      setWallet(await loadCommissionWallet(ownerId));
+      setError("");
+    } catch (failure) {
+      setError(failure.message || "Could not load your commission wallet.");
+    }
+  }, [ownerId]);
+  useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
+
+  const pesewas = /^\d{1,7}(\.\d{1,2})?$/.test(amount.trim()) ? Math.round(Number(amount) * 100) : 0;
+  const payoutPhone = phone.replace(/[\s()+-]/g, "").replace(/^233/, "0");
+  const canTransfer = pesewas > 0 && pesewas <= wallet?.available_pesewas;
+  const canRequest = wallet?.minimum_pesewas > 0 && pesewas >= wallet.minimum_pesewas &&
+    pesewas <= wallet.available_pesewas && /^0[235]\d{8}$/.test(payoutPhone);
+  const request = async () => {
+    if (!canRequest || lock.current) return;
+    lock.current = true;
+    setSaving("withdrawal");
+    try {
+      await requestCommissionWithdrawal(pesewas, payoutPhone);
+      setAmount("");
+      showSuccess("Withdrawal requested", "Your request is awaiting admin review.");
+      await refresh();
+    } catch (failure) {
+      showError("Withdrawal unavailable", failure.message);
+      await refresh();
+    } finally {
+      lock.current = false;
+      setSaving(null);
+    }
+  };
+  const transfer = async () => {
+    if (!canTransfer || lock.current) return;
+    lock.current = true;
+    setSaving("transfer");
+    if (transferIntent.current?.amount !== pesewas) {
+      transferIntent.current = {
+        amount: pesewas,
+        key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2).padEnd(12, "0")}`,
+      };
+    }
+    try {
+      await transferCommission(pesewas, transferIntent.current.key);
+      transferIntent.current = null;
+      setAmount("");
+      showSuccess("Commission transferred", "The funds are available in your purchase wallet.");
+    } catch (failure) {
+      showError("Transfer unavailable", failure.message);
+    } finally {
+      setConfirmTransfer(false);
+      await refresh();
+      lock.current = false;
+      setSaving(null);
+    }
+  };
+
+  return <Panel title="Commission wallet">
+    {!!error && <><Note error>{error}</Note><SecondaryButton title="Retry" onPress={refresh} /></>}
+    {!wallet && !error && <ActivityIndicator />}
+    {wallet && <>
+      <Note>Available balance · GH₵{pesewasToCedis(wallet.available_pesewas)}</Note>
+      <Field label="Amount (GH₵)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" editable={!saving} />
+      <PrimaryButton title="Move to purchase wallet" onPress={() => setConfirmTransfer(true)}
+        disabled={!canTransfer || Boolean(saving) || !!error} loading={saving === "transfer"} />
+      <Note>{wallet.minimum_pesewas
+        ? `Minimum withdrawal · GH₵${pesewasToCedis(wallet.minimum_pesewas)}`
+        : "Withdrawals open once the admin sets a minimum."}</Note>
+      {!!wallet.minimum_pesewas && <>
+        <Field label="Mobile money number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" editable={!saving} />
+        <PrimaryButton title="Request withdrawal" onPress={request} loading={saving === "withdrawal"}
+          disabled={!canRequest || Boolean(saving) || !!error} />
+      </>}
+      {!!wallet.requests.length && <Panel title="Recent withdrawals">
+        {wallet.requests.map((row) => <Note key={row.id}>
+          {orderDate.format(new Date(row.created_at))} · GH₵{pesewasToCedis(row.amount_pesewas)} · {row.status}
+          {row.payout_reference ? ` · ${row.payout_reference}` : ""}
+        </Note>)}
+      </Panel>}
+      {!!wallet.transfers.length && <Panel title="Recent wallet transfers">
+        {wallet.transfers.map((row) => <Note key={row.request_key}>
+          {orderDate.format(new Date(row.created_at))} · GH₵{pesewasToCedis(row.amount_pesewas)}
+        </Note>)}
+      </Panel>}
+    </>}
+    <ConfirmDialog visible={confirmTransfer} title="Move commission to purchase wallet?"
+      message={`GH₵${pesewasToCedis(pesewas)} will become available for data purchases.`}
+      confirmText="Move funds" onConfirm={transfer} confirming={saving === "transfer"}
+      onCancel={() => setConfirmTransfer(false)} />
   </Panel>;
 }
 
@@ -450,9 +561,9 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
         </Panel>;
   }
 
-  const tabs = store?.deleted_at ? ["Store", "Orders"]
-    : store ? ["Store", "Appearance", "Contacts", "Pricing", "Orders"]
-      : ["Store", "Appearance", "Contacts"];
+  const tabs = store?.deleted_at ? ["Store", "Orders", "Commission"]
+    : store ? ["Store", "Appearance", "Contacts", "Pricing", "Orders", "Commission"]
+    : ["Store", "Appearance", "Contacts", "Commission"];
   const activeTab = tabs.includes(tab) ? tab : "Store";
   const saveButton = <PrimaryButton title="Save storefront" onPress={saveSettings}
     loading={saving === "store"} disabled={Boolean(saving)} />;
@@ -506,10 +617,11 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
         </View>
         <PrimaryButton title="Save tier" onPress={saveSelection} loading={saving === "selection"}
           disabled={Boolean(saving) || !choices.some((tier) => tier.tier_key === tierChoice) || tierChoice === selectedStoreTier(store)} />
-        <SecondaryButton title="Tier management" icon="layers-outline" onPress={openTiers} />
+        <SecondaryButton title="Manage packages and tiers" icon="layers-outline" onPress={openTiers} />
       </Panel>
     </>}
     {activeTab === "Orders" && store && <GuestOrders ownerId={ownerId} />}
+    {activeTab === "Commission" && <CommissionWallet ownerId={ownerId} />}
     {activeTab === "Store" && store && <Panel title="Delete storefront">
       <Note>Permanently remove your storefront, its listings, and its guest orders.</Note>
       <SecondaryButton title="Delete storefront" icon="trash-outline"
@@ -562,6 +674,10 @@ const styles = StyleSheet.create({
   panel: { borderWidth: 1, borderRadius: 16, padding: 14, gap: 12 },
   heading: { fontSize: 17, fontWeight: "700" },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  packageRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  packageName: { flex: 1 },
+  packagePrice: { flex: 0.8 },
+  packageAction: { alignItems: "flex-end", minWidth: 60 },
   toggle: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   brandChoice: { minHeight: 44, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6 },
   templateOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

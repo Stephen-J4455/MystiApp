@@ -113,6 +113,31 @@ export async function loadStoreOrders(ownerId, page) {
     .range(first, first + orderPageSize));
 }
 
+export async function loadCommissionWallet(ownerId) {
+  const [wallet, requests, transfers] = await Promise.all([
+    supabase.rpc("mysti_store_commission_wallet").single(),
+    supabase.from("mysti_store_withdrawals")
+      .select("id,amount_pesewas,status,created_at,payout_reference")
+      .eq("seller_id", ownerId).order("created_at", { ascending: false }).limit(20),
+    supabase.from("mysti_store_commission_transfers")
+      .select("request_key,amount_pesewas,created_at")
+      .eq("seller_id", ownerId).order("created_at", { ascending: false }).limit(20),
+  ]);
+  return { ...checked(wallet), requests: checked(requests), transfers: checked(transfers) };
+}
+
+export async function transferCommission(amount, requestKey) {
+  return checked(await supabase.rpc("mysti_store_transfer_commission", {
+    p_amount: amount, p_request_key: requestKey,
+  }));
+}
+
+export async function requestCommissionWithdrawal(amount, phone) {
+  return checked(await supabase.rpc("mysti_store_request_withdrawal", {
+    p_amount: amount, p_phone: phone,
+  }));
+}
+
 export async function saveStorefront(ownerId, draft, exists) {
   const name = draft.name.trim();
   const slug = draft.slug.trim().toLowerCase();

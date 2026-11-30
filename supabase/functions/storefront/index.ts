@@ -1,12 +1,15 @@
 const slugPattern = /^(?=.{3,48}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const sellers = ["agent", "subagent", "sub_agent", "superagent", "super_agent"];
 
-async function database<T>(path: string): Promise<T> {
+async function database<T>(path: string, body?: Record<string, unknown>): Promise<T> {
   const url = Deno.env.get("SUPABASE_URL");
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!url || !key) throw new Error("Missing database configuration");
   const response = await fetch(`${url}/rest/v1/${path}`, {
+    method: body ? "POST" : "GET",
     headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Database request failed (${response.status})`);
   return response.json();
@@ -69,6 +72,18 @@ Deno.serve(async (request) => {
   }
   try {
     if (input.action === "catalog") return await readCatalog(input.slug);
+    if (input.action === "lookup") {
+      const phone = typeof input.phone === "string"
+        ? input.phone.trim().replace(/[\s()+-]/g, "").replace(/^233/, "0") : "";
+      const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+      if (!/^0[235]\d{8}$/.test(phone) || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return json({ error: "Enter your recipient number and checkout email." }, 400);
+      }
+      const endpoint = new URL(request.url).pathname.split("/").filter(Boolean).at(-1);
+      return json(await database("rpc/mysti_store_lookup_orders", {
+        p_slug: input.slug, p_phone: phone, p_email: email, p_test: endpoint === "storefront-test",
+      }));
+    }
     return json({ error: "Unknown action" }, 400);
   } catch (error) {
     console.error("Storefront request failed:", error instanceof Error ? error.message : "Unknown error");

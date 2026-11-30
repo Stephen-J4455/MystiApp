@@ -105,8 +105,10 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
     return json("payment_mismatch", 409, payment.slug);
   }
 
+  const fee = transaction.fees;
   const [claimed] = await database<Payment[]>("rpc/mysti_store_claim_payment", {
     p_reference: reference, p_transaction_id: transactionId,
+    p_paystack_fee: Number.isSafeInteger(fee) && fee >= 0 && fee <= payment.amount ? fee : null,
   });
   if (!claimed) {
     const [current] = await database<Payment[]>(

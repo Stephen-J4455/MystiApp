@@ -19,6 +19,7 @@ import { ThemedScreen, themedStyles } from "../components/ui";
 import { useTheme } from "../contexts/ThemeContext";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { fetchSubAgentRosterMembers } from "../lib/superAgentRoster";
+import { getProviderDisplayName } from "../lib/providerDisplay";
 
 const money = (value) => `Ghc ${Number(value || 0).toFixed(2)}`;
 const count = (value) => Number(value || 0).toLocaleString();
@@ -233,7 +234,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
   // Role from `public.user_profiles`, the store every edge function authorizes
   // from. NOT from the auth record: `user_metadata` is self-writable and
   // `app_metadata` lives in the access token.
-  const { isSuperAgent } = useProfile();
+  const { isSuperAgent, loading: profileLoading } = useProfile();
   const theme = useTheme();
   const c = theme.c;
   // Edge-to-edge on Android with no navigator header, so the screen insets
@@ -256,6 +257,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
 
   const loadAnalytics = useCallback(
     async (isRefresh = false) => {
+      if (profileLoading) return;
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
 
@@ -274,7 +276,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
           return;
         }
 
-        const [{ data, error }, members] = await Promise.all([
+        const [{ data, error }, members, providerResult] = await Promise.all([
                   supabase.rpc("get_business_analytics"),
                   // Deliberately not fatal: the money figures still render from the RPC
                   // if this roster read is denied by RLS, so a permission problem here
@@ -283,10 +285,14 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
                             console.error("Error loading sub-agent roster:", rosterError);
                             return [];
                   }),
+                  supabase.rpc("mysti_provider_insights").then(
+                    (result) => result.error ? null : result.data,
+                    () => null,
+                  ),
                 ]);
                 if (error) throw error;
                         setRoster(Array.isArray(members) ? members : []);
-                setAnalytics({ ...EMPTY_ANALYTICS, ...(data || {}) });
+                setAnalytics({ ...EMPTY_ANALYTICS, ...(data || {}), providerInsights: providerResult });
       } catch (error) {
         console.error("Error loading Super Agent analytics:", error);
         showError(
@@ -298,7 +304,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
         setRefreshing(false);
       }
     },
-    [navigation, showError],
+    [isSuperAgent, navigation, profileLoading, showError],
   );
 
   useEffect(() => {
@@ -500,6 +506,18 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
                         {money(resellCost)} you paid the platform at the admin-set
                         tier price to resell, so it is volume, not profit.
             </Text>
+          </View>
+
+          <View style={styles.sectionHeader}>
+            <View>
+              <Text style={styles.sectionTitle}>Data providers</Text>
+              <Text style={styles.sectionSubtitle}>Your sub-agent sales · All time</Text>
+              {analytics.providerInsights ? analytics.providerInsights.map((row) => (
+                <Text key={row.provider} style={styles.sectionSubtitle}>
+                  {getProviderDisplayName(row.provider)} · {row.orders} orders · {money(row.markup_profit)} profit
+                </Text>
+              )) : <Text style={styles.sectionSubtitle}>Provider totals are unavailable.</Text>}
+            </View>
           </View>
 
           <View style={styles.sectionHeader}>
