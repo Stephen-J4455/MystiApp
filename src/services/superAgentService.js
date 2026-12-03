@@ -313,7 +313,7 @@ const loadSubAgentPackagesUncached = async ({
 };
 
 export const loadSubAgentPackages = async (options) => {
-  const { user, superAgentId } = options || {};
+  const { user, superAgentId, forceRefresh = false } = options || {};
   if (!user) {
     return { offers: [], agent_tier: null, error: "User is required" };
   }
@@ -323,7 +323,7 @@ export const loadSubAgentPackages = async (options) => {
   ).trim();
   const key = `${user.id}:${String(superAgentId || "")}:${tier}`;
   const cached = subAgentPackageCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.data;
+  if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.data;
 
   const existingRequest = subAgentPackageRequests.get(key);
   if (existingRequest) return existingRequest;

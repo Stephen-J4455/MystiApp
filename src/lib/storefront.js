@@ -1,5 +1,6 @@
 import { supabase } from "./supabase";
-import { fetchCatalogPackages } from "../services/superAgentService";
+import { loadSubAgentPackages } from "../services/superAgentService";
+import { normalizeName, providerOf } from "./superAgentPricing";
 
 export const orderPageSize = 20;
 export const pesewasToCedis = (price) => (price / 100).toFixed(2);
@@ -90,18 +91,20 @@ function checked({ data, error }) {
   return data;
 }
 
-export async function loadStorefront(ownerId) {
-  const [storeResult, tiersResult, itemsResult, choicesResult] = await Promise.all([
+const packagePriceFields = "id,catalog_key,network,bundle,price_pesewas,active";
+
+export async function loadStorefront(ownerId, packagePricing) {
+  const [storeResult, pricingResult] = await Promise.all([
     supabase.from("mysti_stores").select(storeFields).eq("owner_id", ownerId).maybeSingle(),
-    supabase.from("mysti_store_tiers").select("id,name,active").eq("owner_id", ownerId).order("name"),
-    supabase.from("mysti_store_tier_items").select("id,tier_id,catalog_key,network,bundle,price_pesewas,active")
-      .eq("owner_id", ownerId).order("network").order("bundle").order("id"),
-    supabase.from("mysti_store_tier_choices").select("tier_key,name").eq("owner_id", ownerId).order("name"),
+    packagePricing
+      ? supabase.from("mysti_store_package_prices").select(packagePriceFields)
+          .eq("owner_id", ownerId).order("network").order("bundle").order("id")
+      : supabase.from("mysti_store_tier_choices").select("tier_key,name").eq("owner_id", ownerId).order("name"),
   ]);
   return {
     store: checked(storeResult),
-    tiers: checked(tiersResult), items: checked(itemsResult),
-    choices: checked(choicesResult),
+    items: packagePricing ? checked(pricingResult) : [],
+    choices: packagePricing ? [] : checked(pricingResult),
   };
 }
 
@@ -177,31 +180,20 @@ export async function deleteStorefront(ownerId) {
   if (!deleted) throw new Error("The storefront changed. Reopen this screen and try again.");
 }
 
-export async function saveStoreTier(ownerId, draft) {
-  const name = draft.name.trim();
-  if (name.length < 2 || name.length > 60) throw new Error("Enter a tier name of 2–60 characters.");
-  const table = supabase.from("mysti_store_tiers");
-  const values = { name, active: draft.active };
-  const query = draft.id
-    ? table.update(values).eq("id", draft.id).eq("owner_id", ownerId)
-    : table.insert({ ...values, owner_id: ownerId });
-  return checked(await query.select("id,name,active").single());
-}
-
-export async function saveTierItem(ownerId, tierId, draft) {
+export async function savePackagePrice(ownerId, draft) {
   const price = draft.price.trim();
   const [whole, fraction = ""] = price.split(".");
   const price_pesewas = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
   if (!/^\d{1,6}(\.\d{1,2})?$/.test(price) || price_pesewas < 1 || price_pesewas > 10000000) {
     throw new Error("Enter a price between GH₵0.01 and GH₵100,000.");
   }
-  if (!draft.id && !draft.package) throw new Error("Select a bundle from the Mysti catalog.");
-  const table = supabase.from("mysti_store_tier_items");
+  if (!draft.id && !draft.package) throw new Error("Select an assigned package.");
+  const table = supabase.from("mysti_store_package_prices");
   const values = { price_pesewas, active: draft.active };
   const query = draft.id
-    ? table.update(values).eq("id", draft.id).eq("tier_id", tierId).eq("owner_id", ownerId)
-    : table.insert({ ...values, ...draft.package, tier_id: tierId, owner_id: ownerId });
-  return checked(await query.select("id,tier_id,catalog_key,network,bundle,price_pesewas,active").single());
+    ? table.update(values).eq("id", draft.id).eq("owner_id", ownerId)
+    : table.insert({ ...values, ...draft.package, owner_id: ownerId });
+  return checked(await query.select(packagePriceFields).single());
 }
 
 const catalogNetworks = {
@@ -209,24 +201,35 @@ const catalogNetworks = {
   AT: "AT", AIRTELTIGO: "AT",
 };
 
-export async function loadTierCatalog() {
-  const packages = await fetchCatalogPackages();
+export async function loadStorefrontAssignedPackages(superAgentId) {
+  if (!superAgentId) return { packages: [], tier: null };
+
+  const { user } = checked(await supabase.auth.getUser());
+  if (!user) throw new Error("Sign in to see your assigned packages.");
+  const result = await loadSubAgentPackages({ user, superAgentId, forceRefresh: true });
+  if (result.error) throw new Error(result.error);
+  if (result.super_agent_id !== superAgentId) throw new Error("Your super agent assignment changed. Refresh and try again.");
+
+  const tier = result.agent_tier ?? null;
   const catalog = new Map();
-  for (const pkg of packages) {
+  for (const pkg of result.offers) {
+    if (normalizeName(pkg.tier_name) !== normalizeName(tier)) continue;
     const networkKey = String(pkg.network ?? "").toUpperCase().replace(/[^A-Z]/g, "");
     const network = catalogNetworks[networkKey];
-    const catalog_key = `${pkg.provider}:${pkg.id}`;
+    const catalog_key = `${providerOf(pkg)}:${pkg.package_id}`;
     const type = String(pkg.type ?? "").trim();
     const size = Number(pkg.size);
     const sizeLabel = size > 0 ? `${size} GB` : "";
     const bundle = sizeLabel && !type.replace(/\s/g, "").toUpperCase().includes(sizeLabel.replace(" ", ""))
       ? [sizeLabel, type].filter(Boolean).join(" · ")
       : type || sizeLabel;
-    if (network && pkg.id && bundle && bundle.length <= 60 && catalog_key.length <= 200) {
-      catalog.set(catalog_key, { catalog_key, network, bundle });
+    const tierPrice = Math.round(Number(pkg.price) * 100);
+    if (network && pkg.package_id && bundle && bundle.length <= 60 && catalog_key.length <= 200 &&
+        Number.isSafeInteger(tierPrice) && tierPrice > 0) {
+      catalog.set(catalog_key, { package: { catalog_key, network, bundle }, tierPrice });
     }
   }
-  return [...catalog.values()];
+  return { packages: [...catalog.values()], tier };
 }
 
 export async function resolveStoreOrder(ownerId, id, status) {

@@ -1038,11 +1038,23 @@ Deno.serve(async (req) => {
     if (action === "listSuperAgentWallets") {
       if (!isAdmin)
         return json({ error: "Administrator access required" }, 403);
-      const { data, error } = await admin
-        .from("super_agent_wallets")
-        .select("super_agent_id, balance, created_at, updated_at");
-      if (error) throw error;
-      return json({ wallets: data || [] });
+      const wallets = [];
+      let afterId: string | null = null;
+      while (true) {
+        const query = admin
+          .from("super_agent_wallets")
+          .select("super_agent_id, balance, created_at, updated_at")
+          .order("super_agent_id")
+          .limit(1000);
+        const { data, error } = await (
+          afterId ? query.gt("super_agent_id", afterId) : query
+        );
+        if (error) throw error;
+        if (!data?.length) break;
+        wallets.push(...data);
+        afterId = data[data.length - 1].super_agent_id;
+      }
+      return json({ wallets });
     }
 
     if (action === "listWalletActivity") {

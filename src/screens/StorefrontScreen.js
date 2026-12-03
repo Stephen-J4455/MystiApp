@@ -1,6 +1,7 @@
 import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ConfirmDialog, Field, PrimaryButton, ScreenHeader, SecondaryButton, ThemedScreen } from "../components/ui";
 import { useProfile } from "../contexts/ProfileContext";
@@ -10,15 +11,24 @@ import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { copyToClipboard } from "../lib/clipboard";
 import { getProviderDisplayName } from "../lib/providerDisplay";
 import {
-  loadStorefront, loadStoreOrders, loadTierCatalog, orderPageSize, pesewasToCedis, resolveStoreOrder,
+  loadStorefront, loadStoreOrders, loadStorefrontAssignedPackages, orderPageSize, pesewasToCedis, resolveStoreOrder,
   loadCommissionWallet, requestCommissionWithdrawal, transferCommission,
-  deleteStorefront, saveStorefront, saveStoreTierSelection, saveStoreTier, saveTierItem, selectedStoreTier, storeLink,
+  deleteStorefront, saveStorefront, saveStoreTierSelection, savePackagePrice, selectedStoreTier, storeLink,
   defaultBranding, isStoreColor, safeStoreUrl, storeColors, storeContacts, storeIcons, storeTemplates, storeThemes,
 } from "../lib/storefront";
 
 const emptyStore = { name: "", slug: "", published: false, ...defaultBranding };
-const emptyTier = { name: "", active: true };
 const emptyItem = { price: "", active: true };
+const pricingNetworks = ["All", "MTN", "Telecel", "AT"];
+const pricingPageSize = 20;
+const storeSections = {
+  Store: "storefront-outline",
+  Appearance: "color-palette-outline",
+  Contacts: "chatbubbles-outline",
+  Pricing: "pricetags-outline",
+  Orders: "receipt-outline",
+  Commission: "wallet-outline",
+};
 const statuses = {
   pending: "Manual order", fulfilled: "Fulfilled", declined: "Declined", awaiting_payment: "Awaiting payment",
   dispatching: "Paid · Sending to provider", sent_to_provider: "Paid · Sent to provider",
@@ -51,17 +61,113 @@ function Note({ children, selectable, error }) {
   >{children}</Text>;
 }
 
-function Toggle({ title, value, onChange }) {
+function StoreLinkButton({ label, icon, primary, onPress, disabled = false, loading = false }) {
   const { c } = useTheme();
-  return <View style={styles.toggle}>
-    <Text style={{ color: c.textPrimary }}>{title}</Text>
-    <Switch accessibilityLabel={title} value={value} onValueChange={onChange} />
+  const color = primary ? "#F5FFF9" : c.textPrimary;
+
+  return <Pressable accessibilityRole="button" accessibilityLabel={label}
+    accessibilityState={{ disabled, busy: loading }} disabled={disabled} onPress={onPress}
+    style={({ pressed }) => [styles.linkButton, !primary && styles.secondaryLinkButton, {
+      backgroundColor: primary ? "#215347" : c.surfaceSunken,
+      borderColor: primary ? "#215347" : c.hairline,
+      opacity: disabled && !loading ? 0.55 : pressed ? 0.75 : 1,
+    }]}>
+    {loading ? <ActivityIndicator size="small" color={color} />
+      : <Ionicons name={icon} size={19} color={color} accessible={false} />}
+    <Text style={[styles.linkButtonLabel, { color }]}>{label}</Text>
+  </Pressable>;
+}
+
+function PublishControl({ published, disabled, onChange }) {
+  const { c } = useTheme();
+
+  return <Pressable accessibilityRole="switch" accessibilityLabel="Publish storefront"
+    accessibilityHint="Applies when you save storefront settings"
+    accessibilityState={{ checked: published, disabled }} disabled={disabled}
+    onPress={() => onChange(!published)}
+    style={({ pressed }) => [styles.publishControl, {
+      backgroundColor: c.surfaceSunken,
+      borderColor: published ? c.mint : c.hairline,
+      opacity: pressed || disabled ? 0.7 : 1,
+    }]}>
+    <View style={[styles.publishIcon, { backgroundColor: c.surface }]}>
+      <Ionicons name={published ? "globe-outline" : "lock-closed-outline"} size={20}
+        color={c.textPrimary} accessible={false} />
+    </View>
+    <View style={styles.publishText}>
+      <Text style={[styles.publishLabel, { color: c.textPrimary }]}>Publish storefront</Text>
+      <Text style={[styles.publishDescription, { color: c.textSecondary }]}>
+        {published ? "Visible to customers after saving" : "Hidden from customers after saving"}
+      </Text>
+    </View>
+    <View style={[styles.publishTrack, {
+      backgroundColor: published ? "#215347" : c.surface,
+      borderColor: published ? "#215347" : c.textSecondary,
+      alignItems: published ? "flex-end" : "flex-start",
+    }]}>
+      <View style={[styles.publishThumb, { backgroundColor: published ? "#F5FFF9" : c.textSecondary }]} />
+    </View>
+  </Pressable>;
+}
+
+function StoreOverview({ store, link, onCopy, onShare, onOpen }) {
+  const { c } = useTheme();
+  const status = store?.deleted_at ? "Archived" : link ? "Published" : store ? "Unpublished" : "Setup required";
+  const statusColor = link ? c.mint : c.textSecondary;
+
+  return <View style={styles.overview}>
+    <View style={styles.overviewHeader}>
+      <View style={styles.overviewIcon}>
+        <Ionicons name="storefront-outline" size={25} color="#D1FAE5" accessible={false} />
+      </View>
+      <View style={styles.overviewName}>
+        <Text style={styles.overviewLabel}>Your online store</Text>
+        <Text accessibilityRole="header" style={styles.overviewTitle}>{store?.name || "Set up your storefront"}</Text>
+      </View>
+    </View>
+    <View style={[styles.linkCard, { backgroundColor: c.surface, borderColor: c.hairline }]}>
+      <View style={styles.statusRow}>
+        <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+        <Text style={[styles.status, { color: statusColor }]}>{status}</Text>
+      </View>
+      <Note selectable={Boolean(link)}>{link || (store?.deleted_at
+        ? "The public storefront is closed."
+        : "Publish your storefront to get a link customers can use to place orders.")}</Note>
+      {link && <>
+        <StoreLinkButton label="Open store" icon="open-outline" onPress={onOpen} primary />
+        <View style={styles.linkActions}>
+          <StoreLinkButton label="Copy link" icon="copy-outline" onPress={onCopy} />
+          {Platform.OS !== "web" && <StoreLinkButton label="Share link" icon="share-outline" onPress={onShare} />}
+        </View>
+      </>}
+    </View>
   </View>;
 }
 
-function BrandChoice({ label, selected, disabled, swatch, onPress, role = "button" }) {
+function StoreNavigation({ tabs, activeTab, disabled, onSelect }) {
   const { c } = useTheme();
-  return <Pressable accessibilityRole={role} accessibilityState={{ selected, disabled }} disabled={disabled}
+
+  return <View style={styles.sectionGrid} accessibilityRole="tablist" accessibilityLabel="Storefront sections">
+    {tabs.map((label) => {
+      const selected = activeTab === label;
+      const color = selected ? c.mint : c.textPrimary;
+      return <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected, disabled }}
+        disabled={disabled} onPress={() => onSelect(label)}
+        style={({ pressed }) => [styles.sectionTile, {
+          backgroundColor: selected ? c.surfaceSunken : c.surface,
+          borderColor: selected ? c.mint : c.hairline,
+          opacity: pressed || (disabled && !selected) ? 0.65 : 1,
+        }]}>
+        <Ionicons name={storeSections[label]} size={21} color={color} accessible={false} />
+        <Text style={[styles.sectionLabel, { color }]}>{label}</Text>
+      </Pressable>;
+    })}
+  </View>;
+}
+
+function BrandChoice({ label, selected, disabled, swatch, onPress }) {
+  const { c } = useTheme();
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled}
     onPress={onPress} style={[styles.brandChoice, {
       borderColor: selected ? c.mint : c.hairline,
       backgroundColor: selected ? c.surfaceSunken : c.surface,
@@ -146,109 +252,138 @@ function replaceRow(rows, updated) {
     : [...rows, updated];
 }
 
-function PricingTiers({ tiers, items, saving, onSaveTier, onSaveItem }) {
-  const [tier, setTier] = useState(null);
+function PackagePricing({ items, saving, onSaveItem, superAgentId }) {
+  const { c } = useTheme();
   const [item, setItem] = useState(null);
-  const [catalog, setCatalog] = useState(null);
-  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [catalog, setCatalog] = useState([]);
+  const [tier, setTier] = useState(null);
+  const [catalogStatus, setCatalogStatus] = useState("loading");
+  const [catalogRequest, setCatalogRequest] = useState(0);
+  const [network, setNetwork] = useState("All");
   const [search, setSearch] = useState("");
+  const [visibleCount, setVisibleCount] = useState(pricingPageSize);
 
-  const tierItems = items.filter((row) => row.tier_id === tier?.id);
-  const usedKeys = new Set(tierItems.map((row) => row.catalog_key));
-  const choices = (catalog ?? []).filter((pkg) =>
-    !usedKeys.has(pkg.catalog_key) && bundleLabel(pkg).toLowerCase().includes(search.trim().toLowerCase()),
-  );
+  const savedPrices = new Map(items.map((row) => [row.catalog_key, row]));
+  const query = search.trim().toLowerCase();
+  const packages = catalog.filter(({ package: pkg }) => (network === "All" || pkg.network === network) &&
+    `${bundleLabel(pkg)} ${pricingProvider(pkg)}`.toLowerCase().includes(query));
+  const editingKey = item?.id ?? item?.package?.catalog_key;
 
-  async function fetchCatalog() {
-    setLoadingCatalog(true);
-    try {
-      setCatalog(await loadTierCatalog());
-    } catch {
-      setCatalog([]);
-    } finally {
-      setLoadingCatalog(false);
-    }
-  }
-
-  function selectTier(next) {
-    if (saving) return;
-    setTier(next);
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setCatalogStatus("loading");
+    setCatalog([]);
+    setTier(null);
     setItem(null);
-  }
+    loadStorefrontAssignedPackages(superAgentId).then((result) => {
+      if (!active) return;
+      setCatalog(result.packages);
+      setTier(result.tier);
+      setCatalogStatus("ready");
+    }).catch(() => {
+      if (active) setCatalogStatus("error");
+    });
+    return () => { active = false; };
+  }, [superAgentId, catalogRequest]));
 
-  async function saveTier() {
-    const updated = await onSaveTier(tier);
-    if (updated) setTier(updated);
+  function retryCatalog() {
+    setCatalogStatus("loading");
+    setCatalogRequest((value) => value + 1);
   }
 
   async function saveItem() {
-    const updated = await onSaveItem(tier.id, item);
+    const updated = await onSaveItem(item);
     if (updated) setItem(null);
   }
 
-  return <Panel title="Pricing tiers">
-    <Note>Create a tier and price bundles from the Mysti catalog. Price changes apply to every storefront offer using that bundle.</Note>
-    <View style={styles.row}>
-      <SecondaryButton title="New tier" icon="add-outline" onPress={() => selectTier(emptyTier)} />
-      {tiers.map((row) => <SecondaryButton key={row.id} title={row.active ? row.name : `${row.name} (archived)`}
-        onPress={() => selectTier(row)} />)}
+  return <Panel title="Package pricing">
+    <View style={styles.row} accessibilityLabel="Filter by network">
+      {pricingNetworks.map((name) => <BrandChoice key={name} label={name} selected={network === name}
+        disabled={Boolean(item)} onPress={() => {
+          setNetwork(name);
+          setVisibleCount(pricingPageSize);
+        }} />)}
     </View>
-    {tier && <Panel title={tier.id ? "Edit tier" : "Create tier"}>
-      <Field label="Tier name" value={tier.name} maxLength={60} editable={!saving}
-        onChangeText={(name) => setTier({ ...tier, name })} />
-      <Toggle title="Active tier" value={tier.active}
-        onChange={(active) => { if (!saving) setTier({ ...tier, active }); }} />
-      <Note>Archiving a tier hides its storefront offers.</Note>
-      <PrimaryButton title={tier.id ? "Save tier" : "Create tier"} loading={saving === "tier"} disabled={Boolean(saving)} onPress={saveTier} />
-      {tier.id && <>
-        {!item && <SecondaryButton title="Add package" icon="add-outline" onPress={() => {
-          if (saving) return;
-          setItem(emptyItem);
-          setSearch("");
-          if (!catalog?.length && !loadingCatalog) fetchCatalog();
-        }} />}
-        {item && <Panel title={item.id ? "Edit bundle price" : "Price a bundle"}>
-          {item.id || item.package ? <Note>{bundleLabel(item.package ?? item)}</Note> : <>
-            <Field label="Find a bundle" value={search} onChangeText={setSearch} />
-            {loadingCatalog ? <ActivityIndicator /> : <>
-              {!catalog?.length && <SecondaryButton title="Retry loading catalog" onPress={fetchCatalog} />}
-              {!!catalog?.length && choices.length === 0 && <Note>No available bundles match.</Note>}
-              {choices.slice(0, 12).map((pkg) => <SecondaryButton key={pkg.catalog_key}
-                title={`${bundleLabel(pkg)} · ${getProviderDisplayName(pkg.catalog_key.split(":")[0])}`}
-                onPress={() => setItem({ ...item, package: pkg })} />)}
-              {choices.length > 12 && <Note>Search to narrow the bundle list.</Note>}
-            </>}
-          </>}
+    <Field label="Find a package" value={search} editable={!item} onChangeText={(value) => {
+      setSearch(value);
+      setVisibleCount(pricingPageSize);
+    }} />
+    {catalogStatus === "loading" && <ActivityIndicator accessibilityLabel="Loading assigned packages" />}
+    {catalogStatus === "error" && <>
+      <Note error>Could not load your assigned packages.</Note>
+      <SecondaryButton title="Retry" icon="refresh-outline" onPress={retryCatalog} />
+    </>}
+    {catalogStatus === "ready" && <>
+      {tier && <Note>Assigned tier · {tier}</Note>}
+      <Note>{packages.length} {packages.length === 1 ? "package" : "packages"} · {packages.filter(({ package: pkg }) => savedPrices.has(pkg.catalog_key)).length} priced</Note>
+      {!packages.length && <Note>{catalog.length ? "No packages match your filters." : "Your super agent hasn’t assigned any packages to your storefront tier."}</Note>}
+    </>}
+    {packages.slice(0, visibleCount).map(({ package: pkg, tierPrice }) => {
+      const saved = savedPrices.get(pkg.catalog_key);
+      const key = pkg.catalog_key;
+      const editing = editingKey === (saved?.id ?? key);
+      const provider = pricingProvider(pkg);
+      return <View key={key} style={[styles.packageCard, {
+        backgroundColor: c.surfaceSunken, borderColor: editing ? c.mint : c.hairline,
+      }]}>
+        <View style={styles.packageHeader}>
+          <View style={styles.packageIdentity}>
+            <Text style={[styles.packageNetwork, { color: c.textSecondary }]}>{pkg.network}{provider ? ` · ${provider}` : ""}</Text>
+            <Text style={[styles.packageTitle, { color: c.textPrimary }]}>{pkg.bundle}</Text>
+          </View>
+          {editing ? <Switch accessibilityLabel="Available on storefront" value={item.active}
+            disabled={Boolean(saving)} onValueChange={(active) => setItem({ ...item, active })} />
+            : <View style={[styles.packageBadge, { backgroundColor: c.surface, borderColor: c.hairline }]}>
+                <Text style={[styles.packageBadgeText, { color: c.textSecondary }]}>
+                  {saved ? (saved.active ? "Available" : "Hidden") : "Unpriced"}
+                </Text>
+              </View>}
+        </View>
+        <View>
+          <Note>Super agent price</Note>
+          <Text style={[styles.packageTitle, { color: c.textPrimary }]}>GH₵{pesewasToCedis(tierPrice)}</Text>
+        </View>
+        {editing ? <>
+          <Note>{item.active ? "Available on storefront" : "Hidden from storefront"}</Note>
           <Field label="Retail price (GH₵)" value={item.price} maxLength={9} editable={!saving}
-            keyboardType="decimal-pad" onChangeText={(price) => setItem({ ...item, price })} />
-          <Toggle title="Available in this tier" value={item.active}
-            onChange={(active) => { if (!saving) setItem({ ...item, active }); }} />
-          <View style={styles.row}>
-            <PrimaryButton title="Save price" loading={saving === "price"} disabled={Boolean(saving) || !(item.id || item.package)} onPress={saveItem} />
-            <SecondaryButton title="Cancel" onPress={() => { if (!saving) setItem(null); }} />
-          </View>
-        </Panel>}
-        {!!tierItems.length && <Panel title="Storefront packages">
-          <View style={styles.packageRow}>
-            <View style={styles.packageName}><Note>Package</Note></View>
-            <View style={styles.packagePrice}><Note>Price</Note></View>
-            <View style={styles.packageAction}><Note>Action</Note></View>
-          </View>
-          {tierItems.map((row) => <View key={row.id} style={styles.packageRow}>
-            <View style={styles.packageName}><Note>{bundleLabel(row)}{row.active ? "" : " · Hidden"}</Note></View>
-            <View style={styles.packagePrice}><Note>GH₵{pesewasToCedis(row.price_pesewas)}</Note></View>
-            <View style={styles.packageAction}>
-              <SecondaryButton title="Edit" disabled={Boolean(saving)}
-                onPress={() => setItem({ ...row, price: pesewasToCedis(row.price_pesewas) })} />
+            keyboardType="decimal-pad" placeholder="0.00" onChangeText={(price) => setItem({ ...item, price })} />
+          <View style={styles.linkActions}>
+            <StoreLinkButton label="Cancel" icon="close-outline" disabled={Boolean(saving)} onPress={() => setItem(null)} />
+            <View style={styles.savePriceAction}>
+              <StoreLinkButton label="Save price" icon="checkmark-outline" primary
+                disabled={Boolean(saving) || !item.price.trim()} loading={saving === "price"} onPress={saveItem} />
             </View>
-          </View>)}
-        </Panel>}
-      </>}
-    </Panel>}
+          </View>
+        </> : <View style={styles.packageHeader}>
+          <View style={styles.packageIdentity}>
+            <Note>Your retail price</Note>
+            <Text style={[styles.packageTitle, { color: c.textPrimary }]}>
+              {saved ? `GH₵${pesewasToCedis(saved.price_pesewas)}` : "—"}
+            </Text>
+          </View>
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(item) }}
+            accessibilityLabel={`${saved ? "Edit price for" : "Set price for"} ${bundleLabel(pkg)}`}
+            disabled={Boolean(item)} onPress={() => setItem(saved
+              ? { ...saved, price: pesewasToCedis(saved.price_pesewas) } : { ...emptyItem, package: pkg })}
+            style={({ pressed }) => [styles.packageEdit, { borderColor: c.hairline, backgroundColor: c.surface,
+              opacity: pressed || item ? 0.55 : 1 }]}>
+            <Ionicons name={saved ? "create-outline" : "add-outline"} size={17} color={c.textPrimary} accessible={false} />
+            <Text style={[styles.linkButtonLabel, { color: c.textPrimary }]}>{saved ? "Edit price" : "Set price"}</Text>
+          </Pressable>
+        </View>}
+      </View>;
+    })}
+    {packages.length > visibleCount && <SecondaryButton title="Show more packages" icon="chevron-down-outline"
+      onPress={() => setVisibleCount((count) => count + pricingPageSize)} />}
   </Panel>;
 }
 
+function pricingProvider(pkg) {
+  return pkg.catalog_key ? getProviderDisplayName(pkg.catalog_key.split(":")[0]) : "";
+}
+
 function CommissionWallet({ ownerId }) {
+  const { c } = useTheme();
   const { showError, showSuccess } = useNotification();
   const [wallet, setWallet] = useState(null);
   const [error, setError] = useState("");
@@ -319,7 +454,10 @@ function CommissionWallet({ ownerId }) {
     {!!error && <><Note error>{error}</Note><SecondaryButton title="Retry" onPress={refresh} /></>}
     {!wallet && !error && <ActivityIndicator />}
     {wallet && <>
-      <Note>Available balance · GH₵{pesewasToCedis(wallet.available_pesewas)}</Note>
+      <View style={[styles.balance, { backgroundColor: c.surfaceSunken, borderColor: c.hairline }]}>
+        <Note>Available commission</Note>
+        <Text style={[styles.balanceAmount, { color: c.textPrimary }]}>GH₵{pesewasToCedis(wallet.available_pesewas)}</Text>
+      </View>
       <Field label="Amount (GH₵)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" editable={!saving} />
       <PrimaryButton title="Move to purchase wallet" onPress={() => setConfirmTransfer(true)}
         disabled={!canTransfer || Boolean(saving) || !!error} loading={saving === "transfer"} />
@@ -429,11 +567,10 @@ function GuestOrders({ ownerId }) {
   </Panel>;
 }
 
-function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
+function StoreEditor({ ownerId, packagePricing, superAgentId, initialSection, openTiers }) {
   const { showError, showSuccess } = useNotification();
   const [store, setStore] = useState(null);
   const [draft, setDraft] = useState(emptyStore);
-  const [tiers, setTiers] = useState([]);
   const [items, setItems] = useState([]);
   const [choices, setChoices] = useState([]);
   const [tierChoice, setTierChoice] = useState("");
@@ -442,17 +579,16 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [tab, setTab] = useState("Store");
+  const [tab, setTab] = useState(initialSection);
   const writeInFlight = useRef(false);
 
   useFocusEffect(useCallback(() => {
     let active = true;
     setError(false);
-    loadStorefront(ownerId).then((data) => {
+    loadStorefront(ownerId, packagePricing).then((data) => {
       if (!active) return;
       setStore(data.store);
       setDraft(data.store ?? emptyStore);
-      setTiers(data.tiers);
       setItems(data.items);
       setChoices(data.choices);
       setTierChoice(selectedStoreTier(data.store));
@@ -461,7 +597,7 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
       if (active) setError(true);
     });
     return () => { active = false; };
-  }, [ownerId, request]));
+  }, [ownerId, packagePricing, request]));
 
   async function save(section, operation) {
     if (writeInFlight.current) return;
@@ -472,8 +608,7 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
     } catch (failure) {
       const duplicates = {
         store: "This link name is in use, or a storefront was just created. Refresh and try again.",
-        tier: "You already have a tier with this name.",
-        price: "This catalog bundle already has a price in this tier.",
+        price: "This package already has a storefront price. Reopen the screen to edit it.",
       };
       const message = failure.code === "23505"
         ? duplicates[section]
@@ -506,7 +641,6 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
     setStore(null);
     setDraft(emptyStore);
     setTierChoice("");
-    setTiers([]);
     setItems([]);
     setChoices([]);
     setTab("Store");
@@ -515,19 +649,13 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
     showSuccess("Storefront deleted", "Your storefront and guest orders were permanently removed.");
   });
 
-  const saveTier = (values) => save("tier", async () => {
-    const updated = await saveStoreTier(ownerId, values);
-    setTiers((rows) => replaceRow(rows, updated));
-    return updated;
-  });
-
-  const savePrice = (tierId, values) => save("price", async () => {
-    const updated = await saveTierItem(ownerId, tierId, values);
+  const savePrice = (values) => save("price", async () => {
+    const updated = await savePackagePrice(ownerId, values);
     setItems((rows) => replaceRow(rows, updated));
     return updated;
   });
 
-  const link = store?.published ? storeLink(store.slug) : null;
+  const link = store?.published && !store.deleted_at ? storeLink(store.slug) : null;
 
   async function copyLink() {
     if (await copyToClipboard(link)) {
@@ -552,15 +680,6 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
     </Panel> : <ActivityIndicator />;
   }
 
-  if (tierManagement) {
-    return store
-      ? <PricingTiers tiers={tiers} items={items} saving={saving} onSaveTier={saveTier} onSaveItem={savePrice} />
-      : <Panel title="Set up your store">
-          <Note>Save your storefront before creating tiers.</Note>
-          <SecondaryButton title="Open storefront settings" onPress={openTiers} />
-        </Panel>;
-  }
-
   const tabs = store?.deleted_at ? ["Store", "Orders", "Commission"]
     : store ? ["Store", "Appearance", "Contacts", "Pricing", "Orders", "Commission"]
     : ["Store", "Appearance", "Contacts", "Commission"];
@@ -570,10 +689,10 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
 
   return <>
     {error && <Note error>Could not refresh your storefront. Showing the last loaded settings.</Note>}
-    <View style={styles.row} accessibilityRole="tablist">
-      {tabs.map((label) => <BrandChoice key={label} label={label} role="tab" selected={activeTab === label}
-        disabled={Boolean(saving)} onPress={() => setTab(label)} />)}
-    </View>
+    <StoreOverview store={store} link={link} onCopy={copyLink} onShare={shareLink} onOpen={() => {
+      Linking.openURL(link).catch(() => showError("Could not open storefront", "Try opening the displayed link in your browser."));
+    }} />
+    <StoreNavigation tabs={tabs} activeTab={activeTab} disabled={Boolean(saving)} onSelect={setTab} />
     {activeTab === "Store" && !store?.deleted_at && <Panel title="Store settings">
       <Field label="Display name" value={draft.name} maxLength={80} editable={!saving}
         onChangeText={(name) => setDraft({ ...draft, name })} />
@@ -581,19 +700,9 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
         autoCapitalize="none" autoCorrect={false} placeholder="ama-data"
         onChangeText={(slug) => setDraft({ ...draft, slug })} />
       <Note>Changing the link name replaces the old link.</Note>
-      <Toggle title="Publish store" value={draft.published}
-        onChange={(published) => { if (!saving) setDraft({ ...draft, published }); }} />
+      <PublishControl published={draft.published} disabled={Boolean(saving)}
+        onChange={(published) => setDraft({ ...draft, published })} />
       {saveButton}
-      {link && <>
-        <Note selectable>{link}</Note>
-        <View style={styles.row}>
-          <SecondaryButton title="Copy link" icon="copy-outline" onPress={copyLink} />
-          {Platform.OS !== "web" && <SecondaryButton title="Share link" icon="share-outline" onPress={shareLink} />}
-          <SecondaryButton title="Open store" icon="open-outline" onPress={() => {
-            Linking.openURL(link).catch(() => showError("Could not open storefront", "Try opening the displayed link in your browser."));
-          }} />
-        </View>
-      </>}
     </Panel>}
     {activeTab === "Appearance" && <>
       <StoreAppearance draft={draft} setDraft={setDraft} disabled={Boolean(saving)} />
@@ -603,7 +712,9 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
       <StoreContacts draft={draft} setDraft={setDraft} disabled={Boolean(saving)} />
       {saveButton}
     </>}
-    {activeTab === "Pricing" && store && !store.deleted_at && <>
+    {activeTab === "Pricing" && store && !store.deleted_at && (packagePricing
+      ? <PackagePricing key={superAgentId} items={items} saving={saving} onSaveItem={savePrice} superAgentId={superAgentId} />
+      : <>
       <Panel title="Storefront pricing tier">
         <Note>Your storefront uses every available bundle and price in the tier you save.</Note>
         {!!selectedStoreTier(store) && <Note>
@@ -619,7 +730,7 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
           disabled={Boolean(saving) || !choices.some((tier) => tier.tier_key === tierChoice) || tierChoice === selectedStoreTier(store)} />
         <SecondaryButton title="Manage packages and tiers" icon="layers-outline" onPress={openTiers} />
       </Panel>
-    </>}
+    </>)}
     {activeTab === "Orders" && store && <GuestOrders ownerId={ownerId} />}
     {activeTab === "Commission" && <CommissionWallet ownerId={ownerId} />}
     {activeTab === "Store" && store && <Panel title="Delete storefront">
@@ -635,13 +746,13 @@ function StoreEditor({ ownerId, tierManagement = false, openTiers }) {
 }
 
 export function AgentTierManagementScreen({ navigation }) {
-  return <StorefrontScreen navigation={navigation} tierManagement />;
+  return <StorefrontScreen navigation={navigation} initialSection="Pricing" />;
 }
 
-export default function StorefrontScreen({ navigation, tierManagement = false }) {
-  const { profile, isSubAgent, isSuperAgent, loading } = useProfile();
+export default function StorefrontScreen({ navigation, initialSection = "Store" }) {
+  const { profile, isSubAgent, isSuperAgent, superAgentId, loading } = useProfile();
   const bottomPadding = useDockBottomPadding(24);
-  const canManage = (isSubAgent || (isSuperAgent && !tierManagement)) && Boolean(profile?.id);
+  const canManage = (isSubAgent || isSuperAgent) && Boolean(profile?.id);
 
   function back() {
     if (navigation.canGoBack()) navigation.goBack();
@@ -649,20 +760,17 @@ export default function StorefrontScreen({ navigation, tierManagement = false })
   }
 
   function openTiers() {
-    if (tierManagement) navigation.navigate("Storefront");
-    else if (isSuperAgent) navigation.navigate("SuperAgentPricing", { tab: "tiers" });
-    else navigation.navigate("AgentTierManagement");
+    navigation.navigate("SuperAgentPricing", { tab: "tiers" });
   }
 
   return <ThemedScreen>
     <SafeAreaView edges={["top", "left", "right"]} style={styles.safeArea}>
-      <ScreenHeader title={tierManagement ? "Tier Management" : "Storefront"}
-        subtitle={tierManagement ? "Create tiers and price catalog bundles" : "Store link, retail prices and guest orders"} onBack={back} />
+      <ScreenHeader title="Storefront" onBack={back} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}>
         {loading ? <ActivityIndicator /> : canManage
           ? <StoreEditor key={profile.id} ownerId={profile.id}
-              tierManagement={tierManagement} openTiers={openTiers} />
-          : <Note>{tierManagement ? "Agent Tier Management requires an agent account." : "Storefront management is available to Mysti agents and super agents."}</Note>}
+              packagePricing={isSubAgent} superAgentId={superAgentId} initialSection={initialSection} openTiers={openTiers} />
+          : <Note>Storefront management is available to Mysti agents and super agents.</Note>}
       </ScrollView>
     </SafeAreaView>
   </ThemedScreen>;
@@ -670,15 +778,45 @@ export default function StorefrontScreen({ navigation, tierManagement = false })
 
 const styles = StyleSheet.create({
   safeArea: { flex: 1 },
-  content: { paddingHorizontal: 16, paddingTop: 12, gap: 16, width: "100%", maxWidth: 740, alignSelf: "center" },
-  panel: { borderWidth: 1, borderRadius: 16, padding: 14, gap: 12 },
+  content: { paddingHorizontal: 16, paddingTop: 12, gap: 18, width: "100%", maxWidth: 740, alignSelf: "center" },
+  overview: { backgroundColor: "#11382F", borderRadius: 24, padding: 16, gap: 16 },
+  overviewHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
+  overviewIcon: { width: 50, height: 50, borderRadius: 16, backgroundColor: "#215347", alignItems: "center", justifyContent: "center" },
+  overviewName: { flex: 1 },
+  overviewLabel: { fontSize: 13, fontWeight: "600", color: "#B5E4D4" },
+  overviewTitle: { fontSize: 24, fontWeight: "800", color: "#F5FFF9", marginTop: 3 },
+  linkCard: { borderWidth: 1, borderRadius: 16, padding: 14, gap: 9 },
+  linkActions: { flexDirection: "row", gap: 8 },
+  linkButton: { minHeight: 46, padding: 10, gap: 7, borderWidth: 1, borderRadius: 12, flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  secondaryLinkButton: { flex: 1 },
+  linkButtonLabel: { flexShrink: 1, fontSize: 14, fontWeight: "700", textAlign: "center" },
+  publishControl: { flexDirection: "row", alignItems: "center", gap: 10, padding: 12, borderWidth: 1, borderRadius: 14 },
+  publishIcon: { width: 36, height: 36, borderRadius: 10, alignItems: "center", justifyContent: "center" },
+  publishText: { flex: 1, gap: 3 },
+  publishLabel: { fontWeight: "700" },
+  publishDescription: { fontSize: 12 },
+  publishTrack: { width: 42, height: 24, borderWidth: 1, borderRadius: 12, paddingHorizontal: 3, justifyContent: "center" },
+  publishThumb: { width: 16, height: 16, borderRadius: 8 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 7 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
+  status: { fontSize: 13, fontWeight: "700", flexShrink: 1 },
+  sectionGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  sectionTile: { width: "30%", flexGrow: 1, minHeight: 70, padding: 8, gap: 5, borderWidth: 1, borderRadius: 14, alignItems: "center", justifyContent: "center" },
+  sectionLabel: { fontSize: 12, fontWeight: "700", textAlign: "center" },
+  panel: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 12 },
   heading: { fontSize: 17, fontWeight: "700" },
+  balance: { padding: 16, borderWidth: 1, borderRadius: 14, gap: 4 },
+  balanceAmount: { fontSize: 28, fontWeight: "800", fontVariant: ["tabular-nums"] },
   row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
-  packageRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  packageName: { flex: 1 },
-  packagePrice: { flex: 0.8 },
-  packageAction: { alignItems: "flex-end", minWidth: 60 },
-  toggle: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
+  packageCard: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 12 },
+  packageHeader: { flexDirection: "row", alignItems: "center", gap: 10 },
+  packageIdentity: { flex: 1, gap: 3 },
+  packageNetwork: { fontSize: 12, fontWeight: "700" },
+  packageTitle: { fontSize: 16, fontWeight: "800" },
+  packageBadge: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 4, maxWidth: "44%" },
+  packageBadgeText: { fontSize: 12, fontWeight: "600", textAlign: "center" },
+  packageEdit: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 9, borderWidth: 1, borderRadius: 10, maxWidth: "52%" },
+  savePriceAction: { flex: 1.35 },
   brandChoice: { minHeight: 44, borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, flexDirection: "row", alignItems: "center", gap: 6 },
   templateOptions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   storeImage: { width: "100%", height: 120, borderRadius: 8 },

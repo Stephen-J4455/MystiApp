@@ -769,8 +769,8 @@ export default function ProfileScreen({ navigation }) {
             />
             {isAgentProfile && (
               <SecondaryButton
-                title="Tier management"
-                icon="layers-outline"
+                title="Package pricing"
+                icon="pricetags-outline"
                 onPress={() => navigation.navigate("AgentTierManagement")}
               />
             )}

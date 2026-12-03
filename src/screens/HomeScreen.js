@@ -1346,13 +1346,21 @@ export default function HomeScreen({ navigation }) {
           if (!result.ok) showError("Cannot Open WhatsApp", result.message);
         }),
     },
-    {
-      key: "settings",
-      label: "Settings",
-      icon: "options-outline",
-      tint: c.textSecondary,
-      onPress: () => navigation.navigate("Profile"),
-    },
+    isAgent
+      ? {
+          key: "storefront",
+          label: "Storefront",
+          icon: "storefront-outline",
+          tint: c.mint,
+          onPress: () => navigation.navigate("Storefront"),
+        }
+      : {
+          key: "settings",
+          label: "Settings",
+          icon: "options-outline",
+          tint: c.textSecondary,
+          onPress: () => navigation.navigate("Profile"),
+        },
   ];
 
   const suiteItems = [
@@ -1774,6 +1782,8 @@ export default function HomeScreen({ navigation }) {
                 <TouchableOpacity
                   key={action.key}
                   style={styles.quickTile}
+                  accessibilityRole="button"
+                  accessibilityLabel={action.label}
                   onPress={action.onPress}
                   activeOpacity={0.75}
                 >
