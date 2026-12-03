@@ -70,6 +70,7 @@ export const getProviderOrderStatus = (order) =>
  * @returns {string|null} a status string, or null when neither field is real
  */
 export const resolveOrderStatus = (order) => {
+  if (order?.orderType === "storefront") return resolveStorefrontOrderStatus(order);
   const internal = order?.status;
   if (isRealStatus(internal)) return internal.trim();
 
@@ -77,6 +78,26 @@ export const resolveOrderStatus = (order) => {
   if (isRealStatus(provider)) return provider.trim();
 
   return null;
+};
+
+export function resolveStorefrontOrderStatus(order) {
+  if (isRealStatus(order.admin_status)) return order.admin_status;
+  if (order.status === "sent_to_provider" && isRealStatus(order.provider_status)) {
+    return order.provider_status;
+  }
+  if (order.status === "dispatching" &&
+    Date.now() - Date.parse(order.payment_updated_at) > 120_000) {
+    return "provider_review";
+  }
+  return order.status;
+}
+
+const storefrontStatusLabels = {
+  awaiting_payment: "Awaiting payment",
+  dispatching: "Sending to provider",
+  sent_to_provider: "Sent to provider",
+  provider_review: "Needs provider review",
+  test_paid: "Test payment verified",
 };
 
 /**
@@ -88,5 +109,6 @@ export const resolveOrderStatus = (order) => {
 export const formatOrderStatusLabel = (status) => {
   if (!isRealStatus(status)) return "Unknown";
   const normalized = status.trim();
+  if (Object.hasOwn(storefrontStatusLabels, normalized)) return storefrontStatusLabels[normalized];
   return normalized.charAt(0).toUpperCase() + normalized.slice(1).toLowerCase();
 };

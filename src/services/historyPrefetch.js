@@ -10,6 +10,7 @@ export const fetchHistoryOrderPage = async ({
   isAgent,
   isSuperAgent,
   page = 0,
+  forceRefresh = false,
 }) => {
   const from = page * HISTORY_PAGE_SIZE;
   const to = from + HISTORY_PAGE_SIZE - 1;
@@ -20,7 +21,7 @@ export const fetchHistoryOrderPage = async ({
 
   if (cacheKey) {
     const cached = historyPageCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) return cached.data;
+    if (!forceRefresh && cached && cached.expiresAt > Date.now()) return cached.data;
 
     const existingRequest = historyPageRequests.get(cacheKey);
     if (existingRequest) return existingRequest;
@@ -58,19 +59,31 @@ export const fetchHistoryOrderPage = async ({
           .range(from, to)
       : null;
 
+    const storefrontOrdersRequest = isAgent || isSuperAgent
+      ? supabase
+          .from("mysti_store_orders")
+          .select("*")
+          .eq("owner_id", userId)
+          .order("created_at", { ascending: false })
+          .order("id")
+          .range(from, to)
+      : null;
+
     const [
       regularOrders,
       agentOrders,
       assignedOrders,
       walletOrders,
+      storefrontOrders,
     ] = await Promise.all([
       regularOrdersRequest,
       agentOrdersRequest,
       assignedOrdersRequest,
       walletOrdersRequest,
+      storefrontOrdersRequest,
     ]);
 
-    return { regularOrders, agentOrders, assignedOrders, walletOrders };
+    return { regularOrders, agentOrders, assignedOrders, walletOrders, storefrontOrders };
   };
 
   if (!cacheKey) return queryPage();

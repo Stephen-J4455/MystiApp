@@ -10,6 +10,8 @@ import { useNotification } from "../contexts/NotificationContext";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { copyToClipboard } from "../lib/clipboard";
 import { getProviderDisplayName } from "../lib/providerDisplay";
+import { formatOrderStatusLabel, resolveStorefrontOrderStatus } from "../lib/orderStatus";
+import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
 import {
   loadStorefront, loadStoreOrders, loadStorefrontAssignedPackages, orderPageSize, pesewasToCedis, resolveStoreOrder,
   loadCommissionWallet, requestCommissionWithdrawal, transferCommission,
@@ -36,9 +38,8 @@ const statuses = {
 };
 
 function orderStatusLabel(order) {
-  return order.status === "dispatching" && order.payment_updated_at &&
-    Date.now() - Date.parse(order.payment_updated_at) > 120000
-    ? statuses.provider_review : statuses[order.status] ?? order.status;
+  const status = resolveStorefrontOrderStatus(order);
+  return statuses[status] ?? formatOrderStatusLabel(status);
 }
 const orderDate = new Intl.DateTimeFormat("en-GH", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Accra",
@@ -504,7 +505,16 @@ function GuestOrders({ ownerId }) {
     setLoading(true);
     setError(false);
     loadStoreOrders(ownerId, page).then((rows) => {
-      if (active) setOrders(rows);
+      if (!active) return;
+      setOrders(rows);
+      refreshStorefrontOrderStatuses(rows.slice(0, orderPageSize))
+        .then((statuses) => {
+          if (!active || !Object.keys(statuses).length) return;
+          setOrders((current) => current.map((row) => statuses[row.id]
+            ? { ...row, provider_status: statuses[row.id] }
+            : row));
+        })
+        .catch((error) => console.warn("Unable to refresh storefront statuses:", error));
     }).catch(() => {
       if (active) setError(true);
     }).finally(() => {
@@ -546,7 +556,7 @@ function GuestOrders({ ownerId }) {
         <Note selectable>{order.phone}</Note>
         <Note>{orderDate.format(new Date(order.created_at))}</Note>
         <Note selectable>Ref {order.id}</Note>
-        {order.status === "pending" && <View style={styles.row}>
+        {order.status === "pending" && !order.admin_status && <View style={styles.row}>
           <SecondaryButton title="Mark fulfilled" onPress={() => setConfirmation({ order, status: "fulfilled" })} />
           <SecondaryButton title="Decline" onPress={() => setConfirmation({ order, status: "declined" })} />
         </View>}

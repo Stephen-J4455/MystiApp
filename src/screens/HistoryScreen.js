@@ -17,6 +17,7 @@ import { useProfile } from "../contexts/ProfileContext";
 import { removeChannelSafe, uniqueTopic } from "../lib/realtime";
 import { getEdgeFunctionName } from "../lib/env";
 import { getEdgeFunctionErrorMessage } from "../lib/edgeFunctions";
+import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
 import { useNotification } from "../contexts/NotificationContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { EmptyState } from "../components/ui";
@@ -695,11 +696,13 @@ export default function HistoryScreen({ navigation }) {
           agentOrders: agentOrdersRequest,
           assignedOrders: assignedOrdersRequest,
           walletOrders: walletOrdersRequest,
+          storefrontOrders: storefrontOrdersResult,
         } = await fetchHistoryOrderPage({
           userId: user.id,
           isAgent: agentStatus,
           isSuperAgent: isSuperAgentProfile,
           page,
+          forceRefresh: isRefresh,
         });
 
         // A source is "exhausted" when it returned fewer rows than the window
@@ -710,6 +713,20 @@ export default function HistoryScreen({ navigation }) {
         const markExhausted = (rowCount) => {
           if (rowCount >= PAGE_SIZE) anySourceHasMore = true;
         };
+
+        const storefrontOrders = storefrontOrdersResult?.data ?? [];
+        if (storefrontOrdersResult?.error) {
+          console.error("Error fetching storefront orders:", storefrontOrdersResult.error);
+        }
+        markExhausted(storefrontOrders.length);
+        allTransactions.push(...storefrontOrders.map((order) => ({
+          ...order,
+          orderType: "storefront",
+          offer_title: "Storefront order",
+          data_amount: order.bundle,
+          amount: (order.price_pesewas / 100).toFixed(2),
+          displayPhone: order.phone,
+        })));
 
         // Fetch regular orders
         const { data: regularOrders, error: regularError } =
@@ -1093,6 +1110,17 @@ export default function HistoryScreen({ navigation }) {
         // Provider lookups can be much slower than reading saved history.
         // Refresh them after the rows are scheduled for display, then patch
         // status only so paging, names and settlement details remain intact.
+        refreshStorefrontOrderStatuses(storefrontOrders)
+          .then((statuses) => {
+            if (!Object.keys(statuses).length) return;
+            setTransactions((rows) => rows.map((row) =>
+              row.orderType === "storefront" && statuses[row.id]
+                ? { ...row, provider_status: statuses[row.id] }
+                : row,
+            ));
+          })
+          .catch((error) => console.warn("Unable to refresh storefront statuses:", error));
+
         const statusRefreshesBySource = new Map();
         pendingStatusRefreshes.forEach(({ orders, table, orderType }) => {
           const key = `${table}:${orderType}`;
@@ -1261,6 +1289,10 @@ export default function HistoryScreen({ navigation }) {
     }
     const key = String(status || "").toLowerCase();
     if (key === "held") return { ...tones.pending, label: "Held" };
+    if (key === "awaiting_payment") return tones.pending;
+    if (key === "dispatching" || key === "sent_to_provider" || key === "provider_review") {
+      return tones.processing;
+    }
     if (key === "delivered") return { ...tones.completed, label: "Delivered" };
     if (key === "expired") return { ...tones.cancelled, label: "Expired" };
     return (
@@ -1668,7 +1700,7 @@ export default function HistoryScreen({ navigation }) {
                                               single merged status. */}
                                           <DualStatus
                                             s={s}
-                                            internalStatus={cardInternalStatus}
+                                            internalStatus={displayStatus}
                                             providerStatus={cardProviderStatus}
                                             toneOf={statusToneOf}
                                             labelOf={getStatusText}
@@ -1783,7 +1815,7 @@ export default function HistoryScreen({ navigation }) {
                       reference that does not exist on any order, and the id
                       space is shared with `agent_orders`, so it could match a
                       real, unrelated order. */}
-                  {isSuperAgentUser && !isTopup ? (
+                  {isSuperAgentUser && !isTopup && transaction.orderType !== "storefront" ? (
                     <TouchableOpacity
                       style={s.complaintButton}
                       onPress={(event) => {

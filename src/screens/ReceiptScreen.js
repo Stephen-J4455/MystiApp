@@ -20,6 +20,7 @@ import { useProfile } from "../contexts/ProfileContext";
 import { getStatusTone, fonts } from "../components/theme";
 import { splitReceiptNumber } from "../lib/receiptNumber";
 import { formatOrderStatusLabel, resolveOrderStatus } from "../lib/orderStatus";
+import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
 import {
   canReorderHeldOrders,
   isHeldWindowElapsed,
@@ -120,6 +121,19 @@ export default function ReceiptScreen({ navigation, route }) {
   // must not be destructured directly. Without a transaction there is nothing
   // to render, and the old code would have thrown on `transaction.orderType`.
   const transaction = route.params?.transaction || null;
+  const [refreshedStorefrontOrder, setRefreshedStorefrontOrder] = useState(null);
+  useEffect(() => {
+    if (transaction?.orderType !== "storefront") return;
+    let active = true;
+    refreshStorefrontOrderStatuses([transaction])
+      .then((statuses) => {
+        if (active && statuses[transaction.id]) {
+          setRefreshedStorefrontOrder({ transaction, status: statuses[transaction.id] });
+        }
+      })
+      .catch((error) => console.warn("Unable to refresh storefront receipt status:", error));
+    return () => { active = false; };
+  }, [transaction]);
   const { c, isDark, statusTone: tones } = useTheme();
   const { showSuccess, showError } = useNotification();
   const { isSuperAgent: isSuperAgentProfile } = useProfile();
@@ -189,7 +203,11 @@ export default function ReceiptScreen({ navigation, route }) {
   // falls back to provider status otherwise - NOT a plain `||` chain, which would let the
   // corrupt boolean string "true" win and then render "Unknown" for an order we
   // knew was completed. See lib/orderStatus.js.
-  const rawStatus = resolveOrderStatus(transaction);
+  const rawStatus = resolveOrderStatus(
+    refreshedStorefrontOrder?.transaction === transaction && transaction
+      ? { ...transaction, provider_status: refreshedStorefrontOrder.status }
+      : transaction,
+  );
   const isAgentOrder = transaction?.orderType === "agent";
   // A wallet top-up reaches this screen from History and from Home. It is not a
   // purchase: it has no network, no package, no recipient and no delivery
@@ -198,13 +216,14 @@ export default function ReceiptScreen({ navigation, route }) {
   // statements, none of them true. Detected here so the whole receipt takes the
   // funding branch rather than patching each field individually.
   const isTopup = transaction?.source === "wallet_topup";
+  const isStorefrontOrder = transaction?.orderType === "storefront";
   // The derived `MYS-<id>` receipt number is keyed on an `orders`/`agent_orders`
   // primary key. On a `wallet_topups` row it would render that table's id under
   // the agent prefix - a number support can look up and find nothing - so it is
   // withheld here rather than trusting `orderType`, which this row also carries.
   const receiptParts = useMemo(
-    () => (isTopup ? null : splitReceiptNumber(transaction)),
-    [isTopup, transaction],
+    () => (isTopup || isStorefrontOrder ? null : splitReceiptNumber(transaction)),
+    [isTopup, isStorefrontOrder, transaction],
   );
   const tone = useMemo(
     () => getStatusTone(isDark ? "dark" : "light"),
@@ -381,6 +400,8 @@ export default function ReceiptScreen({ navigation, route }) {
                   <Text style={s.receiptEyebrow}>
                     {isTopup
                       ? "Funding"
+                      : isStorefrontOrder
+                        ? "Storefront Order"
                       : isAgentOrder
                         ? "Agent purchase"
                         : "Data purchase"}

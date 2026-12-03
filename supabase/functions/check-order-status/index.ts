@@ -655,6 +655,7 @@ const fetchProviderStatus = async (providerName: string, orderId: string) => {
     const response = await fetch(url, {
       method: "GET",
       headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+      signal: AbortSignal.timeout(10_000),
     });
     const data = await response.json();
     const order = data?.data || {};
@@ -670,7 +671,7 @@ const fetchProviderStatus = async (providerName: string, orderId: string) => {
   if (!apiKey) throw new Error("Jehuca API key is not configured");
   const response = await fetch(
     `https://backend.jehucale-business.com/api/orders/${encodeURIComponent(orderId)}`,
-    { method: "GET", headers: { "X-API-Key": apiKey } },
+    { method: "GET", headers: { "X-API-Key": apiKey }, signal: AbortSignal.timeout(10_000) },
   );
   const data = await response.json();
   const payload = data?.payload;
@@ -678,14 +679,98 @@ const fetchProviderStatus = async (providerName: string, orderId: string) => {
   return {
     response,
     data,
-    status:
-      order?.status ??
-      order?.packages?.[0]?.status ??
-      order?.packages?.map((item: { status?: string }) => item?.status) ??
-      null,
+    status: [order?.status, order?.packages?.[0]?.status].find(isRealStatus) ?? null,
     failed: !response.ok || data?.success === false || data?.status === false,
   };
 };
+
+function normalizeStorefrontProviderStatus(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  switch (value.trim().toLowerCase().replace(/[\s-]+/g, "_")) {
+    case "pending":
+    case "queued":
+    case "in_progress":
+    case "processing":
+      return "processing";
+    case "success":
+    case "successful":
+    case "complete":
+    case "completed":
+      return "completed";
+    case "fulfilled":
+    case "delivered":
+      return "delivered";
+    case "failure":
+    case "failed":
+    case "rejected":
+      return "failed";
+    case "canceled":
+    case "cancelled":
+      return "cancelled";
+    case "refunded":
+      return "refunded";
+    default:
+      return null;
+  }
+}
+
+async function refreshStorefrontOrders(
+  authClient: AdminClient,
+  admin: AdminClient,
+  ownerId: string,
+  ids: string[],
+) {
+  // The seller RLS policy and explicit owner filter both apply before
+  // any privileged payment lookup or external provider request.
+  const { data: orders, error } = await authClient.from("mysti_store_orders")
+    .select("id,provider_order_id,provider_status")
+    .eq("owner_id", ownerId).eq("status", "sent_to_provider").in("id", ids);
+  if (error) throw error;
+  if (!orders?.length) return {};
+
+  const { data: payments, error: paymentError } = await admin.from("mysti_store_payments")
+    .select("order_id,package,provider_order_id")
+    .eq("is_test", false).eq("status", "sent_to_provider")
+    .in("order_id", orders.map((order) => order.id));
+  if (paymentError) throw paymentError;
+  const paymentsByOrder = new Map(payments.map((payment) => [payment.order_id, payment]));
+
+  const results = await Promise.all(orders.map(async (order) => {
+    const saved = order.provider_status;
+    const payment = paymentsByOrder.get(order.id);
+    const provider = payment?.package?.provider;
+    const reference = order.provider_order_id;
+    if ((saved && saved !== "processing") || !reference ||
+      payment?.provider_order_id !== reference || (provider !== "jehuca" && provider !== "bisdel")) {
+      return [order.id, saved];
+    }
+    try {
+      const response = await fetchProviderStatus(provider, reference);
+      const status = response.failed ? null : normalizeStorefrontProviderStatus(response.status);
+      if (!status || status === saved) return [order.id, saved];
+
+      // Conditional writes keep overlapping checks from overwriting a
+      // status that was saved while their provider requests were in flight.
+      const update = admin.from("mysti_store_orders").update({ provider_status: status })
+        .eq("id", order.id).eq("owner_id", ownerId).eq("status", "sent_to_provider")
+        .eq("provider_order_id", reference);
+      const { data: updated, error: updateError } = await (saved
+        ? update.eq("provider_status", saved)
+        : update.is("provider_status", null)).select("provider_status").maybeSingle();
+      if (updateError) throw updateError;
+      if (updated) return [order.id, updated.provider_status];
+      const { data: current, error: readError } = await authClient.from("mysti_store_orders")
+        .select("provider_status").eq("id", order.id).eq("owner_id", ownerId)
+        .eq("status", "sent_to_provider").maybeSingle();
+      if (readError) throw readError;
+      return [order.id, current?.provider_status ?? null];
+    } catch (error) {
+      console.warn("Storefront provider status check failed", order.id, error);
+      return [order.id, saved];
+    }
+  }));
+  return Object.fromEntries(results.filter(([, status]) => status));
+}
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -758,6 +843,20 @@ Deno.serve(async (req) => {
 
     const url = new URL(req.url);
     const body = await req.json().catch(() => ({}));
+    if (body?.storefrontOrderIds !== undefined) {
+      const ids = body.storefrontOrderIds;
+      const headers = { ...corsHeaders, "Content-Type": "application/json" };
+      if (identity.profileMissing) {
+        return Response.json({ success: false }, { status: 403, headers });
+      }
+      if (!Array.isArray(ids) || !ids.length || ids.length > 20 ||
+        ids.some((id) => typeof id !== "string" ||
+          !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id))) {
+        return Response.json({ success: false, error: "Invalid storefront order IDs" }, { status: 400, headers });
+      }
+      const storefrontStatuses = await refreshStorefrontOrders(authClient, admin, identity.id, ids);
+      return Response.json({ success: true, storefrontStatuses }, { headers });
+    }
     const providerName = String(body?.provider_name || "jehuca").toLowerCase();
     if (providerName !== "jehuca" && providerName !== "bisdel") {
       return new Response(
