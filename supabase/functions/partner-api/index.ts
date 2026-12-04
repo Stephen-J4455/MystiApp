@@ -279,11 +279,11 @@ async function input(request: Request): Promise<Data | null> {
   }
 }
 
-async function wallet(scope: string) {
-  const [row] = await database<{ balance_pesewas: number }[]>(
-    `mysti_partner_wallets?select=balance_pesewas&${scope}`,
-  );
-  return { balance_pesewas: row?.balance_pesewas ?? 0, currency: "GHS" };
+async function wallet(owner: string, isTest: boolean) {
+  const balance = await database<number>("rpc/mysti_partner_balance", {
+    method: "POST", body: JSON.stringify({ p_owner: owner, p_test: isTest }),
+  });
+  return { balance_pesewas: balance, currency: "GHS" };
 }
 
 function pageFor(body: Data) {
@@ -455,7 +455,7 @@ async function topups(request: Request, partner: Partner, isTest: boolean, scope
         }),
       });
     }
-    return json({ id: topup.id, status: "credited", ...await wallet(scope) });
+    return json({ id: topup.id, status: "credited", ...await wallet(partner.owner_id, isTest) });
   }
 
   const body = await input(request);
@@ -466,6 +466,12 @@ async function topups(request: Request, partner: Partner, isTest: boolean, scope
       email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !idempotencyPattern.test(key)) {
     return failure("invalid_topup", 400);
   }
+  if (!isTest) {
+    const backing = await database<string | null>("rpc/mysti_partner_wallet_backing", {
+      method: "POST", body: JSON.stringify({ p_owner: partner.owner_id }),
+    });
+    if (!backing) return failure("wallet_unavailable", 409);
+  }
   await database("mysti_partner_topups?on_conflict=owner_id,is_test,idempotency_key", {
     method: "POST", headers: { Prefer: "resolution=ignore-duplicates,return=minimal" },
     body: JSON.stringify({
@@ -475,7 +481,7 @@ async function topups(request: Request, partner: Partner, isTest: boolean, scope
   const [topup] = await database<TopUp[]>(`${base}&idempotency_key=eq.${key}`);
   if (!topup) return failure("payment_unavailable", 503);
   if (topup.amount_pesewas !== amount || topup.email !== email) return failure("idempotency_conflict", 409);
-  if (topup.credited_at) return json({ id: topup.id, status: "credited", ...await wallet(scope) });
+  if (topup.credited_at) return json({ id: topup.id, status: "credited", ...await wallet(partner.owner_id, isTest) });
 
   let checkoutUrl = topup.checkout_url;
   if (!checkoutUrl) {
@@ -525,7 +531,7 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
     if (body?.action === "overview") {
       const [[key], balance] = await Promise.all([
         database<Data[]>(`mysti_partner_keys?select=key_hint,issued_at,revoked_at&${scope}`),
-        wallet(scope),
+        wallet(id, isTest),
       ]);
       return json({ key: key ?? null, ...balance });
     }
@@ -635,7 +641,7 @@ async function handleRequest(request: Request, isTest: boolean, resource?: strin
     if (trace) trace.owner = partner.owner_id;
     if (partner.rate_limited) return json({ error: "rate_limited" }, 429, { "Retry-After": "60" });
     const scope = `owner_id=eq.${partner.owner_id}&is_test=is.${isTest}`;
-    if (resource === "wallet" && !id && request.method === "GET") return json(await wallet(scope));
+    if (resource === "wallet" && !id && request.method === "GET") return json(await wallet(partner.owner_id, isTest));
     if (resource === "packages" && !id && request.method === "GET") {
       const packages = await database(
         `mysti_partner_packages?select=id,network,bundle,price_pesewas&is_test=is.${isTest}&active=is.true&order=network,price_pesewas,id`,

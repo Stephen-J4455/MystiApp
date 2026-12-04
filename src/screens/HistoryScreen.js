@@ -117,21 +117,12 @@ const warnProviderOrderMissingOnce = (orderId) => {
 };
 
 /**
- * The sub-agent business names for a super agent, CACHED.
- *
- * A super agent's roster is the same on every page of their history - it
- * does not change because the user scrolled. So the edge call that fetches
- * it is made ONCE and the result reused for every subsequent page.
- *
- * Without this, scrolling through ten pages of history made ten identical
- * edge calls, each of which returned the whole roster.
- *
- * A failed fetch is NOT cached, so a transient failure does not leave the
- * screen permanently showing blank names - the next page tries again.
+ * Cache the legacy roster fallback so paging through older orders does not
+ * repeatedly fetch the full roster. Failed lookups can retry on the next page.
  */
 const subAgentNameCache = new Map();
 
-const getSubAgentBusinessNames = async (superAgentId) => {
+const getLegacySubAgentNames = async (superAgentId) => {
   if (!superAgentId) return new Map();
   if (subAgentNameCache.has(superAgentId)) {
     return subAgentNameCache.get(superAgentId);
@@ -165,7 +156,8 @@ const getSubAgentBusinessNames = async (superAgentId) => {
     const names = new Map(
       (subAgentResult.data?.users || []).map((subAgent) => [
         subAgent.id,
-        subAgent.user_metadata?.business_name || "",
+        subAgent.user_metadata?.business_name?.trim() ||
+          subAgent.user_metadata?.full_name?.trim() || "",
       ]),
     );
     subAgentNameCache.set(superAgentId, names);
@@ -174,6 +166,30 @@ const getSubAgentBusinessNames = async (superAgentId) => {
     console.error("Error fetching sub-agent names:", error);
     return new Map();
   }
+};
+
+const getSubAgentDisplayNames = async (superAgentId, subAgentIds) => {
+  const ids = [...new Set(subAgentIds)].filter(Boolean);
+  if (!ids.length) return new Map();
+  const { data, error } = await supabase
+    .from("user_profiles")
+    .select("id, business_name, full_name")
+    .eq("super_agent_id", superAgentId)
+    .in("id", ids);
+  if (error) console.error("Error reading sub-agent profiles:", error);
+
+  const names = new Map();
+  for (const profile of data ?? []) {
+    const name = profile.business_name?.trim() || profile.full_name?.trim();
+    if (name) names.set(profile.id, name);
+  }
+  if (names.size < ids.length) {
+    const legacyNames = await getLegacySubAgentNames(superAgentId);
+    for (const id of ids) {
+      if (!names.has(id) && legacyNames.get(id)) names.set(id, legacyNames.get(id));
+    }
+  }
+  return names;
 };
 
 /**
@@ -674,7 +690,6 @@ export default function HistoryScreen({ navigation }) {
       if (user) {
         let allTransactions = [];
         const pendingStatusRefreshes = [];
-        let subAgentBusinessNamesRequest = null;
         let walletOrdersForSettlement = [];
         const subAgentIdsByOrderKey = new Map();
 
@@ -780,18 +795,8 @@ export default function HistoryScreen({ navigation }) {
         }
 
         if (isSuperAgentProfile) {
-          // Declared OUTSIDE the `else` below, and mutated rather than shadowed.
-                    //
-                    // The wallet-order branch that follows needs this same map, and it must
-                    // run even when `assignedError` fired - a denied `agent_orders` read
-                    // must not blank the wallet orders or strip their sub-agent names.
-                    // Declaring it inside the `else` would put it in that block's scope,
-                    // where the branch below cannot see it: a `ReferenceError` on every
-                    // super agent whose Paystack read succeeded.
-                    let subAgentBusinessNames = new Map();
-
-                    const { data: assignedOrders, error: assignedError } =
-                      await assignedOrdersRequest;
+          const { data: assignedOrders, error: assignedError } =
+            await assignedOrdersRequest;
 
           if (assignedError) {
             console.error("Error fetching sub-agent orders:", assignedError);
@@ -802,15 +807,6 @@ export default function HistoryScreen({ navigation }) {
               table: "agent_orders",
               orderType: "agent",
             });
-            // THE SUB-AGENT NAMES.
-            //
-            // These come from an edge function and are the SAME on every page
-            // - the roster does not change because the user scrolled. So they
-            // are fetched ONCE and cached, rather than re-fetched for every
-            // page the user loads. On a history the user scrolls through
-            // several pages, that was several identical edge calls.
-            subAgentBusinessNamesRequest =
-              getSubAgentBusinessNames(user.id);
             const assignedTransactions = assignedOrders.map(
               (order) => ({
                 ...order,
@@ -913,6 +909,7 @@ export default function HistoryScreen({ navigation }) {
                           // wallet orders visible with no settlement figures, rather than
                           // dropping the orders themselves.
                           const walletTransactions = walletOrders.map((order) => {
+                            const buyerName = order.user_name?.trim();
                             subAgentIdsByOrderKey.set(
                               `regular-${order.id}`,
                               order.user_id,
@@ -921,7 +918,7 @@ export default function HistoryScreen({ navigation }) {
                               ...order,
                               orderType: "regular",
                               isSubAgentTransaction: true,
-                              subAgentBusinessName: "",
+                              subAgentBusinessName: buyerName?.toLowerCase() === "unknown" ? "" : buyerName || "",
                               // `orders` names the buyer on `user_id` and carries the recipient
                               // on `phone` - the same shape branch 1 reads, and deliberately
                               // NOT the `recipient_*` columns `agent_orders` uses. The two tables
@@ -1017,8 +1014,8 @@ export default function HistoryScreen({ navigation }) {
           });
         }
 
-        if (subAgentBusinessNamesRequest) {
-          subAgentBusinessNamesRequest
+        if (subAgentIdsByOrderKey.size) {
+          getSubAgentDisplayNames(user.id, subAgentIdsByOrderKey.values())
             .then((names) => {
               setTransactions((previous) =>
                 previous.map((transaction) => {
@@ -1030,7 +1027,7 @@ export default function HistoryScreen({ navigation }) {
                   if (!subAgentId) return transaction;
                   return {
                     ...transaction,
-                    subAgentBusinessName: names.get(subAgentId) || "",
+                    subAgentBusinessName: names.get(subAgentId) || transaction.subAgentBusinessName,
                   };
                 }),
               );

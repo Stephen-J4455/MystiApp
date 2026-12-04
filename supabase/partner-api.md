@@ -1,8 +1,8 @@
 # Mysti Partner API
 
-Sign in as a subagent or super agent and open **Profile → Business → API Integrations → Generate API key**. Keep the key in your backend environment and send it as `X-Mysti-API-Key`. Issuing a replacement invalidates the previous key. Your account keeps its API wallet and order history through rotation. A storefront is optional and its settings, packages, wallet transactions, and orders are separate.
+Sign in as a subagent or super agent and open **Profile → Business → API Integrations → Generate API key**. Keep the key in your backend environment and send it as `X-Mysti-API-Key`. Issuing a replacement invalidates the previous key. Your wallet and order history carry over through rotation.
 
-Use `https://mystiapi.vercel.app/sandbox/v1` for test calls and `https://mystiapi.vercel.app/v1` for live calls. Test balances are separate from live balances. Test orders simulate delivery and never call the telecom provider.
+Use `https://mystiapi.vercel.app/sandbox/v1` for test calls and `https://mystiapi.vercel.app/v1` for live calls. Live API orders, verified top-ups, and refunds use the existing agent wallet. For subagents, available spend is capped by the assigned super agent's backing balance. Sandbox funds stay isolated and sandbox orders simulate delivery.
 
 ## Fund the wallet
 
@@ -58,8 +58,12 @@ Apply the outstanding Partner API migrations in order through the Supabase SQL e
 1. `20261204012637_mysti_partner_api.sql`
 2. `20261204014137_mysti_partner_api_independent_accounts.sql`
 3. `20261204132134_partner_api_ledger_and_monitoring.sql`
+4. `20261204211741_mysti_partner_api_profit.sql`
+5. `20261204232617_partner_api_shared_wallet.sql`
 
 The ledger migration backfills existing funding, purchases, and refunds. It preserves unknown dates for historical refunds. Redeploy the Vercel gateway and the corresponding Supabase Edge Function to enable correlated monitoring.
+
+The shared-wallet migration transfers existing live balances for eligible accounts. It retains balances for accounts without an eligible wallet for reconciliation. Apply it before deploying the updated `partner-api` function.
 
 Deploy the test function with `ONLY_FUNCTIONS=partner-api npm run functions:deploy:test` on Bash. Keep gateway JWT verification disabled for this function. Set the same server-only `MYSTI_API_GATEWAY_SECRET` in the Next.js project and the Supabase Edge Function secrets. Use the test-mode Paystack credentials already configured for Mysti.
 

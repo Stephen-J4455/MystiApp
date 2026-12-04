@@ -1322,6 +1322,14 @@ export default function HomeScreen({ navigation }) {
     </View>
   );
 
+  const storefrontAction = {
+    key: "storefront",
+    label: "Storefront",
+    icon: "storefront-outline",
+    tint: c.mint,
+    onPress: () => navigation.navigate("Storefront"),
+  };
+
   const quickActions = [
     {
       key: "history",
@@ -1353,14 +1361,8 @@ export default function HomeScreen({ navigation }) {
           if (!result.ok) showError("Cannot Open WhatsApp", result.message);
         }),
     },
-    isAgent
-      ? {
-          key: "storefront",
-          label: "Storefront",
-          icon: "storefront-outline",
-          tint: c.mint,
-          onPress: () => navigation.navigate("Storefront"),
-        }
+    isAgent || isSuperAgent
+      ? storefrontAction
       : {
           key: "settings",
           label: "Settings",
@@ -1502,13 +1504,15 @@ export default function HomeScreen({ navigation }) {
             onPress: () => navigation.navigate("WalletTopUp"),
           },
         ]),
-    {
-      key: "settings",
-      icon: "options-outline",
-      label: "Settings",
-      tint: c.mint,
-      onPress: () => navigation.navigate("Profile"),
-    },
+    isSuperAgent
+      ? storefrontAction
+      : {
+          key: "settings",
+          icon: "options-outline",
+          label: "Settings",
+          tint: c.mint,
+          onPress: () => navigation.navigate("Profile"),
+        },
     {
       key: "admin",
       icon: "logo-whatsapp",

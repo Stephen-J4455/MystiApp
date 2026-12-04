@@ -19,8 +19,8 @@ const ledgerLabels = { wallet_funding: "Wallet funding", order_purchase: "Order 
 const ledgerPageSize = 20;
 const endpoints = [
   ["GET", "/packages", "List available data bundles and API prices."],
-  ["POST", "/topups", "Create a Paystack checkout to fund your API wallet."],
-  ["POST", "/topups/{id}/verify", "Verify the payment and credit your API wallet."],
+  ["POST", "/topups", "Create a Paystack checkout to fund your wallet."],
+  ["POST", "/topups/{id}/verify", "Verify the payment and credit your wallet."],
   ["GET", "/wallet", "Check your available balance."],
   ["POST", "/orders", "Buy a bundle using your API balance."],
   ["GET", "/orders/{id}", "Check an order’s delivery status."],
@@ -161,11 +161,13 @@ function ApiIntegrations({ navigation }) {
             <Ionicons name="wallet-outline" size={24} color="#fff" />
             <Text style={styles.walletMode}>{IS_TEST_ENV ? "Test environment" : "Live environment"}</Text>
           </View>
-          <Text style={styles.walletLabel}>API wallet balance</Text>
+          <Text style={styles.walletLabel}>{IS_TEST_ENV ? "Sandbox wallet balance" : "Agent wallet balance"}</Text>
           <Text style={styles.balance}>
             {overview ? `GHS ${(overview.balance_pesewas / 100).toFixed(2)}` : "—"}
           </Text>
-          <Text style={styles.walletLabel}>Funds data orders placed through the API.</Text>
+          <Text style={styles.walletLabel}>
+            {IS_TEST_ENV ? "Test funds for simulated API orders." : "Available to spend on API orders from your agent wallet."}
+          </Text>
         </View>
 
         <View style={card}>
