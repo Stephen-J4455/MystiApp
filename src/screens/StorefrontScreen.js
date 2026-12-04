@@ -23,6 +23,11 @@ const emptyStore = { name: "", slug: "", published: false, ...defaultBranding };
 const emptyItem = { price: "", active: true };
 const pricingNetworks = ["All", "MTN", "Telecel", "AT"];
 const pricingPageSize = 20;
+const payoutNetworks = [
+  { value: "mtn", label: "MTN MoMo" },
+  { value: "telecel", label: "Telecel Cash" },
+  { value: "airteltigo", label: "AT Money" },
+];
 const storeSections = {
   Store: "storefront-outline",
   Appearance: "color-palette-outline",
@@ -390,10 +395,13 @@ function CommissionWallet({ ownerId }) {
   const [error, setError] = useState("");
   const [amount, setAmount] = useState("");
   const [phone, setPhone] = useState("");
+  const [network, setNetwork] = useState("");
+  const [accountName, setAccountName] = useState("");
   const [saving, setSaving] = useState(null);
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const lock = useRef(false);
   const transferIntent = useRef(null);
+  const withdrawalIntent = useRef(null);
   const refresh = useCallback(async () => {
     try {
       setWallet(await loadCommissionWallet(ownerId));
@@ -406,15 +414,29 @@ function CommissionWallet({ ownerId }) {
 
   const pesewas = /^\d{1,7}(\.\d{1,2})?$/.test(amount.trim()) ? Math.round(Number(amount) * 100) : 0;
   const payoutPhone = phone.replace(/[\s()+-]/g, "").replace(/^233/, "0");
+  const payoutName = accountName.trim();
   const canTransfer = pesewas > 0 && pesewas <= wallet?.available_pesewas;
   const canRequest = wallet?.minimum_pesewas > 0 && pesewas >= wallet.minimum_pesewas &&
-    pesewas <= wallet.available_pesewas && /^0[235]\d{8}$/.test(payoutPhone);
+    pesewas <= wallet.available_pesewas && /^0[235]\d{8}$/.test(payoutPhone) &&
+    Boolean(network) && payoutName.length >= 2 && payoutName.length <= 100 &&
+    !/[\u0000-\u001f\u007f-\u009f]/.test(payoutName);
   const request = async () => {
     if (!canRequest || lock.current) return;
     lock.current = true;
     setSaving("withdrawal");
+    const details = JSON.stringify([pesewas, payoutPhone, network, payoutName]);
+    if (withdrawalIntent.current?.details !== details) {
+      withdrawalIntent.current = {
+        details,
+        key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2).padEnd(12, "0")}`,
+      };
+    }
     try {
-      await requestCommissionWithdrawal(pesewas, payoutPhone);
+      await requestCommissionWithdrawal({
+        amount: pesewas, phone: payoutPhone, network, name: payoutName,
+        requestKey: withdrawalIntent.current.key,
+      });
+      withdrawalIntent.current = null;
       setAmount("");
       showSuccess("Withdrawal requested", "Your request is awaiting admin review.");
       await refresh();
@@ -466,7 +488,25 @@ function CommissionWallet({ ownerId }) {
         ? `Minimum withdrawal · GH₵${pesewasToCedis(wallet.minimum_pesewas)}`
         : "Withdrawals open once the admin sets a minimum."}</Note>
       {!!wallet.minimum_pesewas && <>
-        <Field label="Mobile money number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" editable={!saving} />
+        <Field label="Mobile money number" value={phone} onChangeText={setPhone} keyboardType="phone-pad"
+          maxLength={24} editable={!saving} />
+        <Text style={[styles.packageNetwork, { color: c.textPrimary }]}>Mobile money network</Text>
+        <View style={styles.row} accessibilityRole="radiogroup">
+          {payoutNetworks.map(({ value, label }) => {
+            const selected = network === value;
+            return <Pressable key={value} accessibilityRole="radio"
+              accessibilityState={{ checked: selected, disabled: Boolean(saving) }}
+              disabled={Boolean(saving)} onPress={() => setNetwork(value)}
+              style={[styles.brandChoice, {
+                borderColor: selected ? c.mint : c.hairline,
+                backgroundColor: selected ? c.surfaceHover : c.surface,
+              }]}>
+              <Text style={{ color: c.textPrimary }}>{label}</Text>
+            </Pressable>;
+          })}
+        </View>
+        <Field label="Registered mobile money name" value={accountName} onChangeText={setAccountName}
+          maxLength={100} autoCapitalize="words" editable={!saving} />
         <PrimaryButton title="Request withdrawal" onPress={request} loading={saving === "withdrawal"}
           disabled={!canRequest || Boolean(saving) || !!error} />
       </>}

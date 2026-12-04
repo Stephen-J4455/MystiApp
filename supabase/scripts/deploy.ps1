@@ -217,11 +217,12 @@ try {
                     }
                 }
 
+                $authFlag = if ($fn -in @("partner-api", "edge-monitor")) { " --no-verify-jwt" } else { "" }
                 if ($stagingDir) {
-                    Invoke-Step "Deploying edge function: $deployName" "supabase functions deploy $deployName --project-ref $projectId --workdir `"$stagingDir`" --use-api"
+                    Invoke-Step "Deploying edge function: $deployName" "supabase functions deploy $deployName --project-ref $projectId --workdir `"$stagingDir`" --use-api$authFlag"
                 }
                 else {
-                    Invoke-Step "Deploying edge function: $deployName" "supabase functions deploy $deployName --project-ref $projectId --use-api"
+                    Invoke-Step "Deploying edge function: $deployName" "supabase functions deploy $deployName --project-ref $projectId --use-api$authFlag"
                 }
             }
         }

@@ -135,9 +135,9 @@ export async function transferCommission(amount, requestKey) {
   }));
 }
 
-export async function requestCommissionWithdrawal(amount, phone) {
+export async function requestCommissionWithdrawal({ amount, phone, network, name, requestKey }) {
   return checked(await supabase.rpc("mysti_store_request_withdrawal", {
-    p_amount: amount, p_phone: phone,
+    p_amount: amount, p_phone: phone, p_network: network, p_name: name, p_request_key: requestKey,
   }));
 }
 

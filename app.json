@@ -2,9 +2,9 @@
   "expo": {
     "name": "Mystiwanebiz",
     "slug": "mystiwan-e-business",
-    "version": "1.0.9",
+    "version": "2.0.0",
     "orientation": "portrait",
-    "icon": "./assets/mystiwan.png",
+    "icon": "./assets/christmas-icon.png",
     "userInterfaceStyle": "automatic",
 
     "ios": {
@@ -15,13 +15,13 @@
       }
     },
     "android": {
-      "icon": "./assets/mystiwan.png",
+      "icon": "./assets/christmas-icon.png",
       "package": "com.stephenj2.mystiwanebusiness",
       "googleServicesFile": "./google-services.json",
       "permissions": ["RECEIVE_BOOT_COMPLETED", "VIBRATE", "WAKE_LOCK"],
       "adaptiveIcon": {
         "backgroundColor": "#04100F",
-        "foregroundImage": "./assets/adaptive-icon-foreground.png"
+        "foregroundImage": "./assets/christmas-icon-foreground.png"
       }
     },
     "plugins": [
@@ -29,7 +29,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/mystiwan.png",
+          "icon": "./assets/christmas-icon.png",
           "color": "#ffffff",
           "defaultChannel": "default",
           "sounds": [],
@@ -43,7 +43,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/splash-icon.png",
+          "image": "./assets/christmas-splash.png",
           "imageWidth": 220,
           "resizeMode": "contain",
           "backgroundColor": "#FFFFFF",
@@ -51,6 +51,7 @@
             "backgroundColor": "#04100F"
           },
           "android": {
+            "imageWidth": 128,
             "resizeMode": "contain"
           },
           "ios": {

@@ -211,6 +211,11 @@ if [[ "${SKIP_FUNCTIONS:-0}" != "1" ]]; then
 
   for fn in "${FUNCTIONS[@]}"; do
     deploy_name="${fn}${SUFFIX}"
+    auth_flags=()
+    # These handlers verify their own credentials.
+    if [[ "$fn" == "partner-api" || "$fn" == "edge-monitor" ]]; then
+      auth_flags+=(--no-verify-jwt)
+    fi
     if [[ -n "$STAGING_ROOT" ]]; then
       cp -R "$FUNCTIONS_DIR/$fn" "$STAGING_ROOT/supabase/functions/$deploy_name"
       for shared in import_map.json deno.json; do
@@ -219,10 +224,10 @@ if [[ "${SKIP_FUNCTIONS:-0}" != "1" ]]; then
       done
       run_step "Deploying edge function: $deploy_name" \
         supabase functions deploy "$deploy_name" --project-ref "$PROJECT_ID" \
-        --workdir "$STAGING_ROOT" --use-api
+        --workdir "$STAGING_ROOT" --use-api "${auth_flags[@]}"
     else
       run_step "Deploying edge function: $deploy_name" \
-        supabase functions deploy "$deploy_name" --project-ref "$PROJECT_ID" --use-api
+        supabase functions deploy "$deploy_name" --project-ref "$PROJECT_ID" --use-api "${auth_flags[@]}"
     fi
   done
 fi

@@ -188,3 +188,12 @@ supabase/
 
 For production, use the `:prod` scripts only. The `:test` scripts are legacy
 entry points and are not part of the production deployment path.
+## Edge monitoring
+
+**MystiAdminApp → More → Edge Monitoring** maps the project's live and sandbox Edge Functions. Server status and animated connections reflect hosted invocation telemetry from the last 15 minutes. Selecting a server shows its recent HTTP results and latency. The page refreshes every 45 seconds while open.
+
+For project-wide coverage, deploy `edge-monitor-test` for development or `edge-monitor` for production. In Supabase **Edge Functions → Secrets**, add `MYSTI_EDGE_MONITOR_MANAGEMENT_TOKEN`. Use a fine-grained Supabase Management API token scoped to the Mysti project with `edge_functions_read` and `analytics_logs_read`. The token stays server-side and the monitor verifies the signed-in user's admin profile before requesting telemetry.
+
+For the test deployment from `MystiApp`, run `npm run functions:deploy:test -- -OnlyFunctions edge-monitor`. The deploy script leaves gateway JWT verification disabled because the function validates the session and role itself.
+
+The page can show a repository inventory and a recent sample from `edge_function_logs` before platform monitoring is configured. Those app logs cover only functions that write to that table, and older entries may lack an environment suffix. A node with no samples is shown with no telemetry or no recent traffic. Monitoring does not invoke business functions to check them.

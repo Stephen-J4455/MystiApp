@@ -11,7 +11,10 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { supabase } from "./src/lib/supabase";
 import { uniqueTopic } from "./src/lib/realtime";
 import { useProfile, ProfileProvider } from "./src/contexts/ProfileContext";
-import { NotificationProvider } from "./src/contexts/NotificationContext";
+import {
+  NotificationProvider,
+  useNotification,
+} from "./src/contexts/NotificationContext";
 import { useAppVersion } from "./src/hooks/useAppVersion";
 import {
   registerForPushNotifications,
@@ -31,6 +34,48 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 });
 
 const Stack = createNativeStackNavigator();
+
+function UnreadNotificationToast({ userId }) {
+  const { showInfo, hideNotification } = useNotification();
+
+  useEffect(() => {
+    let cancelled = false;
+    let toastId;
+
+    async function showLatestUnread() {
+      try {
+        const { data, error } = await supabase
+          .from("notifications")
+          .select("*")
+          .eq("user_id", userId)
+          .eq("read", false)
+          .order("created_at", { ascending: false, nullsFirst: false })
+          .order("id", { ascending: false })
+          .limit(1);
+
+        if (cancelled) return;
+        if (error) throw error;
+
+        const notification = data?.[0];
+        if (notification) {
+          const title = notification.title?.trim() || "Unread notification";
+          const message = notification.message?.trim();
+          toastId = showInfo(title, message === title ? undefined : message, 6000);
+        }
+      } catch (error) {
+        if (!cancelled) console.error("Error fetching latest unread notification:", error);
+      }
+    }
+
+    showLatestUnread();
+    return () => {
+      cancelled = true;
+      if (toastId) hideNotification(toastId);
+    };
+  }, [userId, showInfo, hideNotification]);
+
+  return null;
+}
 
 /**
  * Hosts the bottom dock. Needs the theme (for the palette) and the visibility
@@ -539,6 +584,9 @@ export default function App() {
       <SafeAreaProvider>
         <NotificationProvider>
           <ThemeProvider>
+            {canEnterApp && fontsReady && authInitialized && user?.id && !isResettingPassword ? (
+              <UnreadNotificationToast userId={user.id} />
+            ) : null}
             {/* Wraps everything the navigator renders so every screen reads the
                 same authoritative role. Inside the theme but outside the
                 navigation container: it needs no navigation, and screens reach
@@ -598,6 +646,12 @@ export default function App() {
                           name="Storefront"
                           getComponent={() =>
                             require("./src/screens/StorefrontScreen").default
+                          }
+                        />
+                        <Stack.Screen
+                          name="ApiIntegrations"
+                          getComponent={() =>
+                            require("./src/screens/ApiIntegrationsScreen").default
                           }
                         />
                         <Stack.Screen

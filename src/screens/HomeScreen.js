@@ -10,11 +10,13 @@ import {
   StyleSheet,
   Platform,
   AppState,
+  useWindowDimensions,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { useIsFocused } from "@react-navigation/native";
 import { supabase } from "../lib/supabase";
 import { useProfile } from "../contexts/ProfileContext";
 import { useNotification } from "../contexts/NotificationContext";
@@ -47,6 +49,8 @@ import {
 // Width of the super-agent drawer. Doubles as the closed slide distance so
 // the panel parks fully off-screen instead of peeking past the right edge.
 const DRAWER_WIDTH = 292;
+const FEATURE_GUTTER = 20;
+const AD_GAP = 12;
 
 const formatGhc = (value) => `Ghc ${Number(value || 0).toFixed(2)}`;
 
@@ -272,6 +276,15 @@ function SectionHead({ eyebrow, title, action, onAction, styles, c }) {
 export default function HomeScreen({ navigation }) {
   const { c, isDark, statusTone: tones } = useTheme();
   const styles = useStyles(c);
+  const isFocused = useIsFocused();
+  const { width, fontScale } = useWindowDimensions();
+  const featureWidth = Math.max(1, width - FEATURE_GUTTER * 2);
+  const compactFeatures = featureWidth / fontScale < 600;
+  const slideWidth = Math.min(featureWidth, Math.max(240, Math.floor(featureWidth * (compactFeatures ? 0.78 : 0.52))));
+  const adStep = slideWidth + AD_GAP;
+  const adCardStyle = [styles.adCard, { width: slideWidth }];
+  const adFillStyle = [styles.adCardFill, compactFeatures && styles.adCardFillCompact];
+  const adTitleStyle = [styles.adTitle, compactFeatures && styles.adTitleCompact];
   // Clears the floating bottom dock so the footer text is never trapped
   // underneath it. Zero on web, where there is no dock.
   const dockPadding = useDockBottomPadding(16);
@@ -310,6 +323,9 @@ export default function HomeScreen({ navigation }) {
   const [ads, setAds] = useState([]);
   const [loadingAds, setLoadingAds] = useState(true);
   const [currentAdIndex, setCurrentAdIndex] = useState(0);
+  const [carouselPaused, setCarouselPaused] = useState(false);
+  const [carouselDragging, setCarouselDragging] = useState(false);
+  const slideCount = ads.length + 2;
   const [viewedAds, setViewedAds] = useState(new Set()); // Track viewed ads for impressions
   const [menuOpen, setMenuOpen] = useState(false);
   // The drawer host is a full-screen absolute overlay, so keeping it mounted
@@ -323,7 +339,6 @@ export default function HomeScreen({ navigation }) {
   const [walletBalance, setWalletBalance] = useState(null);
   const [loadingWallet, setLoadingWallet] = useState(false);
   const adsScrollViewRef = useRef(null);
-  const autoScrollIntervalRef = useRef(null);
   const adRefs = useRef({}); // Refs for each ad component
   const { showSuccess, showError } = useNotification();
   // Id of the held order currently being retried, or null. One id rather than a
@@ -420,7 +435,7 @@ export default function HomeScreen({ navigation }) {
   const suiteEntrance = useEntrance(2);
   const networkEntrance = useEntrance(3);
   const activityEntrance = useEntrance(4);
-  const promoEntrance = useEntrance(5);
+  const promoEntrance = useEntrance(1);
 
   // The badge lives in `app_metadata` ONLY - `user_profiles` has no column for
   // it. `app_metadata` is the service-role-only store, so it cannot be forged
@@ -509,7 +524,7 @@ export default function HomeScreen({ navigation }) {
 
     // Add listener to refresh data when returning to screen
     const unsubscribe = navigation.addListener("focus", () => {
-      checkAgentStatus({ refreshTransactions: false, refreshAds: false });
+      checkAgentStatus({ refreshTransactions: false });
       fetchUnreadNotifications(); // Refresh notification count when screen comes into focus
       setViewedAds(new Set()); // Reset viewed ads when returning to screen
     });
@@ -829,33 +844,20 @@ export default function HomeScreen({ navigation }) {
     // with the correct authority once the role is actually known.
   }, [isSuperAgentRole, isNormalUser, navigation]);
 
-  // Auto-scroll ads effect
+  const scrollToFeature = (index) => {
+    setCurrentAdIndex(index);
+    adsScrollViewRef.current?.scrollTo({ x: index * adStep, animated: true });
+  };
+
   useEffect(() => {
-    if (ads.length > 1) {
-      // Start auto-scrolling
-      autoScrollIntervalRef.current = setInterval(() => {
-        setCurrentAdIndex((prevIndex) => {
-          const nextIndex = (prevIndex + 1) % ads.length;
-
-          // Scroll to the next ad
-          if (adsScrollViewRef.current) {
-            adsScrollViewRef.current.scrollTo({
-              x: nextIndex * 295, // 280px card width + 15px margin
-              animated: true,
-            });
-          }
-
-          return nextIndex;
-        });
-      }, 4000); // Change ad every 4 seconds
-    }
-
-    return () => {
-      if (autoScrollIntervalRef.current) {
-        clearInterval(autoScrollIntervalRef.current);
-      }
-    };
-  }, [ads]);
+    if (!isFocused || carouselPaused || carouselDragging) return;
+    const timer = setTimeout(() => {
+      const nextIndex = (currentAdIndex + 1) % slideCount;
+      setCurrentAdIndex(nextIndex);
+      adsScrollViewRef.current?.scrollTo({ x: nextIndex * adStep, animated: true });
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [isFocused, carouselPaused, carouselDragging, currentAdIndex, slideCount, adStep]);
 
   // Check ad visibility when ads are loaded
   useEffect(() => {
@@ -879,13 +881,15 @@ export default function HomeScreen({ navigation }) {
 
   // Reset state when ads change
   useEffect(() => {
+    setViewedAds(new Set());
+  }, [ads]);
+
+  useEffect(() => {
     setCurrentAdIndex(0);
-    setViewedAds(new Set()); // Reset viewed ads when ads change
-    adRefs.current = {}; // Clear ad refs when ads change
     if (adsScrollViewRef.current) {
       adsScrollViewRef.current.scrollTo({ x: 0, animated: false });
     }
-  }, [ads]);
+  }, [ads, adStep]);
 
   const getCurrentUser = async () => {
     const {
@@ -918,26 +922,18 @@ export default function HomeScreen({ navigation }) {
         // "has a `super_agent_id` in metadata", which the owner controls.
         const agentStatus = isAgentRole;
 
-        // Fetch independent home data in parallel instead of serializing two
-        // network requests before the home content can settle.
-        await Promise.all([
-          fetchRecentTransactions(agentStatus),
-          fetchAds(agentStatus),
-        ]);
+        await fetchRecentTransactions(agentStatus);
       } catch (error) {
         console.error("Error checking agent status:", error);
         // Fetch data even if agent check fails
-        await Promise.all([fetchRecentTransactions(false), fetchAds(false)]);
+        await fetchRecentTransactions(false);
       }
     } else {
-      await Promise.all([fetchRecentTransactions(false), fetchAds(false)]);
+      await fetchRecentTransactions(false);
     }
   };
 
-  const checkAgentStatus = async ({
-    refreshTransactions = true,
-    refreshAds = true,
-  } = {}) => {
+  const checkAgentStatus = async ({ refreshTransactions = true } = {}) => {
     try {
       const {
         data: { user },
@@ -961,17 +957,11 @@ export default function HomeScreen({ navigation }) {
         if (refreshTransactions) {
           fetchRecentTransactions(agentStatus);
         }
-        if (refreshAds) {
-          fetchAds(agentStatus);
-        }
       }
     } catch (error) {
       console.error("Error checking agent status:", error);
       if (refreshTransactions) {
         fetchRecentTransactions(false);
-      }
-      if (refreshAds) {
-        fetchAds(false);
       }
     }
   };
@@ -1045,7 +1035,7 @@ export default function HomeScreen({ navigation }) {
         return;
       }
       showSuccess("Order Reordered", "The package was sent to Mys.");
-      checkAgentStatus({ refreshTransactions: true, refreshAds: false });
+      checkAgentStatus({ refreshTransactions: true });
     } finally {
       setReorderingId(null);
     }
@@ -1190,31 +1180,41 @@ export default function HomeScreen({ navigation }) {
     }
   };
 
-  const fetchAds = async (agentStatus = isAgent) => {
-    try {
-      setLoadingAds(true);
-      // Always fetch from ads table for both agents and regular users
-      const result = await supabase
-        .from("ads")
-        .select("*")
-        .eq("is_active", true)
-        .order("display_order", { ascending: false })
-        .order("priority", { ascending: false })
-        .limit(10);
-      const data = result.data;
-      const error = result.error;
-
-      if (error) {
+  const adAudience = isSuperAgent ? "super_agent" : isAgent ? "sub_agent" : "normal_user";
+  useEffect(() => {
+    if (!isFocused || profileLoading) return;
+    let cancelled = false;
+    const loadAds = async () => {
+      try {
+        const now = new Date().toISOString();
+        const { data, error } = await supabase.from("ads")
+          .select("id,title,description,image_url,action_text,action_url,website_url")
+          .eq("is_active", true)
+          .or(`start_date.is.null,start_date.lte.${now}`)
+          .or(`end_date.is.null,end_date.gte.${now}`)
+          .or(`target_audience.eq.${adAudience},target_audience.is.null,target_audience.not.in.(normal_user,sub_agent,super_agent)`)
+          .order("display_order", { ascending: false })
+          .order("priority", { ascending: false })
+          .order("id", { ascending: false })
+          .limit(10);
+        if (error) throw error;
+        if (!cancelled) {
+          const next = data ?? [];
+          setAds((current) => JSON.stringify(current) === JSON.stringify(next) ? current : next);
+        }
+      } catch (error) {
         console.error("Error fetching ads:", error);
-      } else {
-        setAds(data || []);
+      } finally {
+        if (!cancelled) setLoadingAds(false);
       }
-    } catch (error) {
-      console.error("Error:", error);
-    } finally {
-      setLoadingAds(false);
-    }
-  };
+    };
+    loadAds();
+    const interval = setInterval(loadAds, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [isFocused, profileLoading, adAudience]);
 
   const updateAdClick = async (adId) => {
     try {
@@ -1269,10 +1269,11 @@ export default function HomeScreen({ navigation }) {
       return;
 
     try {
-      adRef.measure((x, y, width, height, pageX, pageY) => {
+      adRef.measure((_x, _y, cardWidth, height, pageX, pageY) => {
         // Check if ad is visible in viewport (considering some buffer)
         const screenHeight = 800; // Approximate screen height
-        const isVisible = pageY + height > 0 && pageY < screenHeight;
+        const isVisible = pageY + height > 0 && pageY < screenHeight &&
+          pageX + cardWidth > 0 && pageX < width;
 
         if (isVisible && !viewedAds.has(adId)) {
           setViewedAds((prev) => new Set([...prev, adId]));
@@ -1671,13 +1672,34 @@ export default function HomeScreen({ navigation }) {
             </View>
           </Animated.View>
 
-          {/* ---------- Hero ---------- */}
-          <Animated.View style={[styles.heroWrap, heroEntrance]}>
+          {/* ---------- Balance and Discover ---------- */}
+          <Animated.View style={promoEntrance}>
+          <ScrollView
+            ref={adsScrollViewRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.adsScrollView}
+            contentContainerStyle={[
+              styles.adsScrollContent,
+              { paddingRight: Math.max(0, width - FEATURE_GUTTER - adStep) },
+            ]}
+            snapToInterval={adStep}
+            bounces={false}
+            onScroll={handleScroll}
+            onScrollBeginDrag={() => setCarouselDragging(true)}
+            onScrollEndDrag={() => setCarouselDragging(false)}
+            onMomentumScrollEnd={(event) => {
+              const index = Math.min(slideCount - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / adStep)));
+              setCurrentAdIndex(index);
+            }}
+            scrollEventThrottle={16}
+          >
+          <View style={[styles.heroSlide, { width: slideWidth }]}>
             <LinearGradient
               colors={[c.heroFrom, c.heroVia, c.heroTo]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
-              style={styles.hero}
+              style={[styles.hero, styles.heroFill, compactFeatures && styles.heroCompact]}
             >
               <View pointerEvents="none" style={styles.heroHalo} />
               <View pointerEvents="none" style={styles.heroArc} />
@@ -1687,7 +1709,7 @@ export default function HomeScreen({ navigation }) {
                   <Ionicons
                     name={hasWallet ? "wallet" : "sparkles"}
                     size={13}
-                    color={c.textSecondary}
+                    color={c.heroTextDim}
                   />
                   <Text style={styles.heroLabel}>
                     {hasWallet ? "Available balance" : "Your data hub"}
@@ -1711,7 +1733,7 @@ export default function HomeScreen({ navigation }) {
 
               {hasWallet ? (
                 <>
-                  <Text style={styles.heroAmount}>
+                  <Text style={[styles.heroAmount, compactFeatures && styles.heroAmountCompact]}>
                     {loadingWallet && walletBalance === null
                       ? "Ghc —.—"
                       : formatGhc(walletBalance)}
@@ -1747,7 +1769,7 @@ export default function HomeScreen({ navigation }) {
                 </>
               ) : (
                 <>
-                  <Text style={styles.heroTagline}>
+                  <Text style={[styles.heroTagline, compactFeatures && styles.heroTaglineCompact]}>
                     {"Airtime, bundles and\ndata across all networks."}
                   </Text>
                   <View style={styles.heroActions}>
@@ -1773,6 +1795,193 @@ export default function HomeScreen({ navigation }) {
                 </>
               )}
             </LinearGradient>
+          </View>
+
+          {/* ---------- Promotions ---------- */}
+              {/* Static WhatsApp promo card */}
+              <TouchableOpacity
+                key="whatsapp-inapp-ad"
+                style={adCardStyle}
+                activeOpacity={0.9}
+                onPress={() =>
+                  openWhatsApp(
+                    SUPPORT_WHATSAPP,
+                    "Hi, I want to advertise my business on your app",
+                  ).then((result) => {
+                    if (!result.ok) {
+                      showError("Cannot Open WhatsApp", result.message);
+                    }
+                  })
+                }
+              >
+                <LinearGradient
+                  colors={["#0B3B33", "#00A88F"]}
+                  start={{ x: 0, y: 1 }}
+                  end={{ x: 1, y: 0 }}
+                  style={adFillStyle}
+                >
+                  <View style={styles.adBadge}>
+                    <Ionicons name="megaphone" size={10} color="#04231F" />
+                    <Text style={styles.adBadgeText}>Promo</Text>
+                  </View>
+                  <Text style={adTitleStyle} numberOfLines={3}>
+                    Advertise your business here
+                  </Text>
+                  <Text style={styles.adDescription} numberOfLines={2}>
+                    Reach thousands of users instantly.
+                  </Text>
+                  <View style={styles.adActionRow}>
+                    <Text style={styles.adActionText}>Contact us</Text>
+                    <Ionicons name="arrow-forward" size={13} color={c.mint} />
+                  </View>
+                </LinearGradient>
+              </TouchableOpacity>
+
+              {loadingAds
+                ? [0, 1].map((index) => (
+                    <View key={`ad-skeleton-${index}`} style={adCardStyle}>
+                      <Animated.View
+                        style={[
+                          adFillStyle,
+                          { opacity: transactionsSkeletonOpacity },
+                        ]}
+                      />
+                    </View>
+                  ))
+                : null}
+
+              {ads.map((ad, index) => {
+                return (
+                  <TouchableOpacity
+                    key={ad.id || index}
+                    ref={(ref) => (adRefs.current[ad.id] = ref)}
+                    style={adCardStyle}
+                    activeOpacity={0.9}
+                    accessibilityRole="button"
+                    onLayout={() => {
+                      // Check visibility when ad is laid out
+                      const checkVisibilityWithRetry = (retries = 3) => {
+                        const adRef = adRefs.current[ad.id];
+                        if (adRef && typeof adRef.measure === "function") {
+                          setTimeout(
+                            () => checkAdVisibility(ad.id, adRef),
+                            100,
+                          );
+                        } else if (retries > 0) {
+                          setTimeout(
+                            () => checkVisibilityWithRetry(retries - 1),
+                            200,
+                          );
+                        }
+                      };
+                      checkVisibilityWithRetry();
+                    }}
+                    onPress={async () => {
+                      await updateAdClick(ad.id);
+                      if (ad?.website_url) {
+                        Linking.openURL(ad.website_url);
+                      } else if (ad?.action_url) {
+                        if (ad.action_url.startsWith("http")) {
+                          Linking.openURL(ad.action_url);
+                        } else {
+                          switch (ad.action_url) {
+                            case "data":
+                              navigation.navigate("Data");
+                              break;
+                            case "payments":
+                              showSuccess(
+                                "Payments",
+                                "Multiple payment options available!",
+                              );
+                              break;
+                            case "airtime":
+                              showSuccess(
+                                "Airtime",
+                                "Airtime top-up coming soon!",
+                              );
+                              break;
+                            case "shop":
+                              showSuccess(
+                                "Shopping",
+                                "Online shopping coming soon!",
+                              );
+                              break;
+                            case "business":
+                              showSuccess(
+                                "Business",
+                                "Contact us for business solutions!",
+                              );
+                              break;
+                            case "signup":
+                              showSuccess(
+                                "Welcome!",
+                                "Enjoy your free data bonus!",
+                              );
+                              break;
+                            default:
+                              showSuccess("Ad", ad.action_text || "Learn More");
+                          }
+                        }
+                      } else {
+                        showSuccess("Ad", ad.action_text || "Learn More");
+                      }
+                    }}
+                  >
+                    {!!ad.image_url && <ImageBackground source={{ uri: ad.image_url }} resizeMode="cover"
+                      style={StyleSheet.absoluteFill} accessible={false} />}
+                    <LinearGradient
+                      colors={[`${c.adScrim}`, `${c.adScrim}`]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 0, y: 1 }}
+                      style={adFillStyle}
+                    >
+                      <Text style={adTitleStyle} numberOfLines={2}>{ad.title}</Text>
+                      {ad.description ? (
+                        <Text style={styles.adDescription} numberOfLines={3}>
+                          {ad.description}
+                        </Text>
+                      ) : null}
+                      <View style={styles.adActionRow}>
+                        <Text style={styles.adActionText}>
+                          {ad.action_text || "Learn More"}
+                        </Text>
+                        <Ionicons
+                          name="arrow-forward"
+                          size={13}
+                          color={c.mint}
+                        />
+                      </View>
+                    </LinearGradient>
+                  </TouchableOpacity>
+                );
+              })}
+
+            </ScrollView>
+
+              <View style={styles.adIndicators}>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  accessibilityLabel={carouselPaused ? "Play carousel" : "Pause carousel"}
+                  onPress={() => setCarouselPaused((paused) => !paused)}
+                  hitSlop={6}
+                >
+                  <Ionicons name={carouselPaused ? "play" : "pause"} size={15} color={c.mint} />
+                </TouchableOpacity>
+                {Array.from({ length: slideCount }, (_, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    accessibilityRole="button"
+                    accessibilityLabel={index === 0 ? (hasWallet ? "Show balance" : "Show data hub") : `Show promotion ${index}`}
+                    accessibilityState={{ selected: index === currentAdIndex }}
+                    hitSlop={8}
+                    style={[
+                      styles.adIndicator,
+                      index === currentAdIndex && styles.adIndicatorActive,
+                    ]}
+                    onPress={() => scrollToFeature(index)}
+                  />
+                ))}
+              </View>
           </Animated.View>
 
           {/* ---------- Quick services ---------- */}
@@ -2184,254 +2393,6 @@ export default function HomeScreen({ navigation }) {
             </View>
           </Animated.View>
 
-          {/* ---------- Promotions ---------- */}
-          <Animated.View style={[styles.section, promoEntrance]}>
-            <SectionHead
-              styles={styles}
-              c={c}
-              eyebrow="Discover"
-              title="Offers & promos"
-            />
-
-            <ScrollView
-              ref={adsScrollViewRef}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.adsScrollView}
-              contentContainerStyle={styles.adsScrollContent}
-              bounces={false}
-              onScroll={handleScroll}
-              onScrollBeginDrag={() => {
-                if (autoScrollIntervalRef.current) {
-                  clearInterval(autoScrollIntervalRef.current);
-                }
-              }}
-              onScrollEndDrag={() => {
-                if (ads.length > 1) {
-                  autoScrollIntervalRef.current = setInterval(() => {
-                    setCurrentAdIndex((prevIndex) => {
-                      const nextIndex = (prevIndex + 1) % (ads.length + 1);
-                      if (adsScrollViewRef.current) {
-                        adsScrollViewRef.current.scrollTo({
-                          x: nextIndex * 295,
-                          animated: true,
-                        });
-                      }
-                      return nextIndex;
-                    });
-                  }, 4000);
-                }
-              }}
-              onMomentumScrollEnd={(event) => {
-                const scrollPosition = event.nativeEvent.contentOffset.x;
-                const newIndex = Math.round(scrollPosition / 295);
-                if (
-                  newIndex !== currentAdIndex &&
-                  newIndex >= 0 &&
-                  newIndex < ads.length + 1
-                ) {
-                  setCurrentAdIndex(newIndex);
-                  if (newIndex > 0 && ads[newIndex - 1]) {
-                    updateAdImpression(ads[newIndex - 1].id);
-                  }
-                }
-              }}
-              scrollEventThrottle={16}
-            >
-              {/* Static WhatsApp promo card (always first) */}
-              <TouchableOpacity
-                key="whatsapp-inapp-ad"
-                style={styles.adCard}
-                activeOpacity={0.9}
-                onPress={() =>
-                  openWhatsApp(
-                    SUPPORT_WHATSAPP,
-                    "Hi, I want to advertise my business on your app",
-                  ).then((result) => {
-                    if (!result.ok) {
-                      showError("Cannot Open WhatsApp", result.message);
-                    }
-                  })
-                }
-              >
-                <LinearGradient
-                  colors={["#0B3B33", "#00A88F"]}
-                  start={{ x: 0, y: 1 }}
-                  end={{ x: 1, y: 0 }}
-                  style={styles.adCardFill}
-                >
-                  <View style={styles.adBadge}>
-                    <Ionicons name="megaphone" size={10} color="#04231F" />
-                    <Text style={styles.adBadgeText}>Promo</Text>
-                  </View>
-                  <Text style={styles.adTitle}>
-                    Advertise your business here
-                  </Text>
-                  <Text style={styles.adDescription}>
-                    Reach thousands of users instantly.
-                  </Text>
-                  <View style={styles.adActionRow}>
-                    <Text style={styles.adActionText}>Contact us</Text>
-                    <Ionicons name="arrow-forward" size={13} color={c.mint} />
-                  </View>
-                </LinearGradient>
-              </TouchableOpacity>
-
-              {loadingAds
-                ? [0, 1].map((index) => (
-                    <View key={`ad-skeleton-${index}`} style={styles.adCard}>
-                      <Animated.View
-                        style={[
-                          styles.adCardFill,
-                          { opacity: transactionsSkeletonOpacity },
-                        ]}
-                      />
-                    </View>
-                  ))
-                : null}
-
-              {ads.map((ad, index) => {
-                const AdComponent = ad.image_url
-                  ? ImageBackground
-                  : TouchableOpacity;
-                const adProps = ad.image_url
-                  ? { source: { uri: ad.image_url }, resizeMode: "cover" }
-                  : {};
-                return (
-                  <AdComponent
-                    key={ad.id || index}
-                    ref={(ref) => (adRefs.current[ad.id] = ref)}
-                    style={styles.adCard}
-                    {...adProps}
-                    onLayout={() => {
-                      // Check visibility when ad is laid out
-                      const checkVisibilityWithRetry = (retries = 3) => {
-                        const adRef = adRefs.current[ad.id];
-                        if (adRef && typeof adRef.measure === "function") {
-                          setTimeout(
-                            () => checkAdVisibility(ad.id, adRef),
-                            100,
-                          );
-                        } else if (retries > 0) {
-                          setTimeout(
-                            () => checkVisibilityWithRetry(retries - 1),
-                            200,
-                          );
-                        }
-                      };
-                      checkVisibilityWithRetry();
-                    }}
-                    onPress={async () => {
-                      await updateAdClick(ad.id);
-                      if (ad?.website_url) {
-                        Linking.openURL(ad.website_url);
-                      } else if (ad?.action_url) {
-                        if (ad.action_url.startsWith("http")) {
-                          Linking.openURL(ad.action_url);
-                        } else {
-                          switch (ad.action_url) {
-                            case "data":
-                              navigation.navigate("Data");
-                              break;
-                            case "payments":
-                              showSuccess(
-                                "Payments",
-                                "Multiple payment options available!",
-                              );
-                              break;
-                            case "airtime":
-                              showSuccess(
-                                "Airtime",
-                                "Airtime top-up coming soon!",
-                              );
-                              break;
-                            case "shop":
-                              showSuccess(
-                                "Shopping",
-                                "Online shopping coming soon!",
-                              );
-                              break;
-                            case "business":
-                              showSuccess(
-                                "Business",
-                                "Contact us for business solutions!",
-                              );
-                              break;
-                            case "signup":
-                              showSuccess(
-                                "Welcome!",
-                                "Enjoy your free data bonus!",
-                              );
-                              break;
-                            default:
-                              showSuccess("Ad", ad.action_text || "Learn More");
-                          }
-                        }
-                      } else {
-                        showSuccess("Ad", ad.action_text || "Learn More");
-                      }
-                    }}
-                  >
-                    <LinearGradient
-                      colors={[`${c.adScrim}`, `${c.adScrim}`]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 0, y: 1 }}
-                      style={styles.adCardFill}
-                    >
-                      <Text style={styles.adTitle}>{ad.title}</Text>
-                      {ad.description ? (
-                        <Text style={styles.adDescription} numberOfLines={3}>
-                          {ad.description}
-                        </Text>
-                      ) : null}
-                      <View style={styles.adActionRow}>
-                        <Text style={styles.adActionText}>
-                          {ad.action_text || "Learn More"}
-                        </Text>
-                        <Ionicons
-                          name="arrow-forward"
-                          size={13}
-                          color={c.mint}
-                        />
-                      </View>
-                    </LinearGradient>
-                  </AdComponent>
-                );
-              })}
-
-              <View style={{ width: 8 }} />
-            </ScrollView>
-
-            {ads.length > 0 ? (
-              <View style={styles.adIndicators}>
-                {[{ id: "whatsapp-inapp-ad" }, ...ads].map((_, index) => (
-                  <TouchableOpacity
-                    key={index}
-                    style={[
-                      styles.adIndicator,
-                      index === currentAdIndex && styles.adIndicatorActive,
-                    ]}
-                    onPress={() => {
-                      setCurrentAdIndex(index);
-                      if (adsScrollViewRef.current) {
-                        if (index === ads.length) {
-                          adsScrollViewRef.current.scrollToEnd({
-                            animated: true,
-                          });
-                        } else {
-                          adsScrollViewRef.current.scrollTo({
-                            x: index * 295,
-                            animated: true,
-                          });
-                        }
-                      }
-                    }}
-                  />
-                ))}
-              </View>
-            ) : null}
-          </Animated.View>
-
           {/* ---------- Footer ---------- */}
           <View style={styles.footer}>
             <View style={styles.footerMark}>
@@ -2683,8 +2644,15 @@ const buildStyles = (c) =>
     },
 
     /* ---------- Hero ---------- */
-    heroWrap: {
-      paddingHorizontal: 20,
+    heroSlide: {
+      marginRight: AD_GAP,
+    },
+    heroFill: {
+      flex: 1,
+    },
+    heroCompact: {
+      padding: 13,
+      borderRadius: 22,
     },
     hero: {
       borderRadius: 28,
@@ -2715,6 +2683,8 @@ const buildStyles = (c) =>
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
+      flexWrap: "wrap",
+      gap: 5,
     },
     heroLabelRow: {
       flexDirection: "row",
@@ -2724,7 +2694,7 @@ const buildStyles = (c) =>
     heroLabel: {
       fontFamily: fonts.bodySemi,
       fontSize: 12,
-      color: c.textSecondary,
+      color: c.heroTextDim,
       letterSpacing: 0.3,
     },
     heroPill: {
@@ -2756,6 +2726,10 @@ const buildStyles = (c) =>
       marginTop: 14,
       letterSpacing: -0.5,
     },
+    heroAmountCompact: {
+      fontSize: 25,
+      marginTop: 10,
+    },
     heroTagline: {
       fontFamily: fonts.display,
       fontSize: 24,
@@ -2763,15 +2737,20 @@ const buildStyles = (c) =>
       color: "#FFFFFF",
       marginTop: 12,
     },
+    heroTaglineCompact: {
+      fontSize: 19,
+      lineHeight: 23,
+    },
     heroFootnote: {
       fontFamily: fonts.body,
       fontSize: 12,
-      color: c.textSecondary,
+      color: c.heroTextDim,
       marginTop: 6,
     },
     heroActions: {
       flexDirection: "row",
       alignItems: "center",
+      flexWrap: "wrap",
       gap: 10,
       marginTop: 20,
     },
@@ -3229,18 +3208,19 @@ const buildStyles = (c) =>
 
     /* ---------- Ads ---------- */
     adsScrollView: {
-      overflow: "visible",
+      overflow: "hidden",
+      flexGrow: 0,
     },
     adsScrollContent: {
-      paddingHorizontal: 20,
-      paddingVertical: 2,
+      alignItems: "stretch",
+      paddingLeft: FEATURE_GUTTER,
+      paddingVertical: 4,
     },
     adCard: {
-      width: 280,
-      height: 168,
+      minHeight: 168,
       borderRadius: 24,
       overflow: "hidden",
-      marginRight: 15,
+      marginRight: AD_GAP,
       backgroundColor: c.surface,
       borderWidth: 1,
       borderColor: c.hairline,
@@ -3249,6 +3229,9 @@ const buildStyles = (c) =>
       flex: 1,
       justifyContent: "center",
       padding: 18,
+    },
+    adCardFillCompact: {
+      padding: 10,
     },
     adBadge: {
       flexDirection: "row",
@@ -3273,11 +3256,14 @@ const buildStyles = (c) =>
       fontSize: 19,
       color: "#FFFFFF",
     },
+    adTitleCompact: {
+      fontSize: 15,
+    },
     adDescription: {
       fontFamily: fonts.body,
       fontSize: 12,
       lineHeight: 17,
-      color: c.textSecondary,
+      color: c.heroTextDim,
       marginTop: 5,
     },
     adActionRow: {
@@ -3295,8 +3281,8 @@ const buildStyles = (c) =>
       flexDirection: "row",
       alignItems: "center",
       gap: 5,
-      paddingHorizontal: 20,
-      marginTop: 12,
+      paddingHorizontal: FEATURE_GUTTER,
+      marginTop: 8,
     },
     adIndicator: {
       width: 6,

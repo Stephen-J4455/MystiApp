@@ -39,6 +39,7 @@ const APP_ROUTES = [
   "Home",
   "Profile",
   "Storefront",
+  "ApiIntegrations",
   "AgentTierManagement",
   "PrivacyPolicy",
   "Notifications",

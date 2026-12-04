@@ -767,6 +767,11 @@ export default function ProfileScreen({ navigation }) {
               icon="storefront-outline"
               onPress={() => navigation.navigate("Storefront")}
             />
+            <SecondaryButton
+              title="API Integrations"
+              icon="code-slash-outline"
+              onPress={() => navigation.navigate("ApiIntegrations")}
+            />
             {isAgentProfile && (
               <SecondaryButton
                 title="Package pricing"
