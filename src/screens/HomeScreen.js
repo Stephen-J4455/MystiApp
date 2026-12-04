@@ -34,6 +34,7 @@ import {
   reorderHeldOrder,
 } from "../lib/heldOrderReorder";
 import { fonts, networks } from "../components/theme";
+import AdCreative from "../components/AdCreative";
 
 // Contact numbers and the WhatsApp opener both come from lib/whatsapp.js.
 // The admin number used to be defined HERE as "45GU7PROOYDFE1", which is a
@@ -51,6 +52,7 @@ import {
 const DRAWER_WIDTH = 292;
 const FEATURE_GUTTER = 20;
 const AD_GAP = 12;
+const AD_FIELDS = "id,title,description,image_url,action_text,action_url,website_url";
 
 const formatGhc = (value) => `Ghc ${Number(value || 0).toFixed(2)}`;
 
@@ -325,7 +327,7 @@ export default function HomeScreen({ navigation }) {
   const [currentAdIndex, setCurrentAdIndex] = useState(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
   const [carouselDragging, setCarouselDragging] = useState(false);
-  const slideCount = ads.length + 2;
+  const slideCount = ads.length + (loadingAds ? 3 : 2);
   const [viewedAds, setViewedAds] = useState(new Set()); // Track viewed ads for impressions
   const [menuOpen, setMenuOpen] = useState(false);
   // The drawer host is a full-screen absolute overlay, so keeping it mounted
@@ -850,14 +852,14 @@ export default function HomeScreen({ navigation }) {
   };
 
   useEffect(() => {
-    if (!isFocused || carouselPaused || carouselDragging) return;
+    if (!isFocused || loadingAds || carouselPaused || carouselDragging) return;
     const timer = setTimeout(() => {
       const nextIndex = (currentAdIndex + 1) % slideCount;
       setCurrentAdIndex(nextIndex);
       adsScrollViewRef.current?.scrollTo({ x: nextIndex * adStep, animated: true });
     }, 5000);
     return () => clearTimeout(timer);
-  }, [isFocused, carouselPaused, carouselDragging, currentAdIndex, slideCount, adStep]);
+  }, [isFocused, loadingAds, carouselPaused, carouselDragging, currentAdIndex, slideCount, adStep]);
 
   // Check ad visibility when ads are loaded
   useEffect(() => {
@@ -1187,8 +1189,8 @@ export default function HomeScreen({ navigation }) {
     const loadAds = async () => {
       try {
         const now = new Date().toISOString();
-        const { data, error } = await supabase.from("ads")
-          .select("id,title,description,image_url,action_text,action_url,website_url")
+        const fetchAds = (fields) => supabase.from("ads")
+          .select(fields)
           .eq("is_active", true)
           .or(`start_date.is.null,start_date.lte.${now}`)
           .or(`end_date.is.null,end_date.gte.${now}`)
@@ -1197,6 +1199,10 @@ export default function HomeScreen({ navigation }) {
           .order("priority", { ascending: false })
           .order("id", { ascending: false })
           .limit(10);
+        let { data, error } = await fetchAds(`${AD_FIELDS},design`);
+        if (error?.code === "42703" || error?.code === "PGRST204") {
+          ({ data, error } = await fetchAds(AD_FIELDS));
+        }
         if (error) throw error;
         if (!cancelled) {
           const next = data ?? [];
@@ -1798,45 +1804,6 @@ export default function HomeScreen({ navigation }) {
           </View>
 
           {/* ---------- Promotions ---------- */}
-              {/* Static WhatsApp promo card */}
-              <TouchableOpacity
-                key="whatsapp-inapp-ad"
-                style={adCardStyle}
-                activeOpacity={0.9}
-                onPress={() =>
-                  openWhatsApp(
-                    SUPPORT_WHATSAPP,
-                    "Hi, I want to advertise my business on your app",
-                  ).then((result) => {
-                    if (!result.ok) {
-                      showError("Cannot Open WhatsApp", result.message);
-                    }
-                  })
-                }
-              >
-                <LinearGradient
-                  colors={["#0B3B33", "#00A88F"]}
-                  start={{ x: 0, y: 1 }}
-                  end={{ x: 1, y: 0 }}
-                  style={adFillStyle}
-                >
-                  <View style={styles.adBadge}>
-                    <Ionicons name="megaphone" size={10} color="#04231F" />
-                    <Text style={styles.adBadgeText}>Promo</Text>
-                  </View>
-                  <Text style={adTitleStyle} numberOfLines={3}>
-                    Advertise your business here
-                  </Text>
-                  <Text style={styles.adDescription} numberOfLines={2}>
-                    Reach thousands of users instantly.
-                  </Text>
-                  <View style={styles.adActionRow}>
-                    <Text style={styles.adActionText}>Contact us</Text>
-                    <Ionicons name="arrow-forward" size={13} color={c.mint} />
-                  </View>
-                </LinearGradient>
-              </TouchableOpacity>
-
               {loadingAds
                 ? [0, 1].map((index) => (
                     <View key={`ad-skeleton-${index}`} style={adCardStyle}>
@@ -1927,34 +1894,50 @@ export default function HomeScreen({ navigation }) {
                       }
                     }}
                   >
-                    {!!ad.image_url && <ImageBackground source={{ uri: ad.image_url }} resizeMode="cover"
-                      style={StyleSheet.absoluteFill} accessible={false} />}
-                    <LinearGradient
-                      colors={[`${c.adScrim}`, `${c.adScrim}`]}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 0, y: 1 }}
-                      style={adFillStyle}
-                    >
-                      <Text style={adTitleStyle} numberOfLines={2}>{ad.title}</Text>
-                      {ad.description ? (
-                        <Text style={styles.adDescription} numberOfLines={3}>
-                          {ad.description}
-                        </Text>
-                      ) : null}
-                      <View style={styles.adActionRow}>
-                        <Text style={styles.adActionText}>
-                          {ad.action_text || "Learn More"}
-                        </Text>
-                        <Ionicons
-                          name="arrow-forward"
-                          size={13}
-                          color={c.mint}
-                        />
-                      </View>
-                    </LinearGradient>
+                    <AdCreative ad={ad} compact={compactFeatures} />
                   </TouchableOpacity>
                 );
               })}
+
+              {!loadingAds && (
+                <TouchableOpacity
+                  key="whatsapp-inapp-ad"
+                  style={adCardStyle}
+                  activeOpacity={0.9}
+                  onPress={() =>
+                    openWhatsApp(
+                      SUPPORT_WHATSAPP,
+                      "Hi, I want to advertise my business on your app",
+                    ).then((result) => {
+                      if (!result.ok) {
+                        showError("Cannot Open WhatsApp", result.message);
+                      }
+                    })
+                  }
+                >
+                  <LinearGradient
+                    colors={["#0B3B33", "#00A88F"]}
+                    start={{ x: 0, y: 1 }}
+                    end={{ x: 1, y: 0 }}
+                    style={adFillStyle}
+                  >
+                    <View style={styles.adBadge}>
+                      <Ionicons name="megaphone" size={10} color="#04231F" />
+                      <Text style={styles.adBadgeText}>Promo</Text>
+                    </View>
+                    <Text style={adTitleStyle} numberOfLines={3}>
+                      Advertise your business here
+                    </Text>
+                    <Text style={styles.adDescription} numberOfLines={2}>
+                      Reach thousands of users instantly.
+                    </Text>
+                    <View style={styles.adActionRow}>
+                      <Text style={styles.adActionText}>Contact us</Text>
+                      <Ionicons name="arrow-forward" size={13} color={c.mint} />
+                    </View>
+                  </LinearGradient>
+                </TouchableOpacity>
+              )}
 
             </ScrollView>
 
@@ -1971,7 +1954,11 @@ export default function HomeScreen({ navigation }) {
                   <TouchableOpacity
                     key={index}
                     accessibilityRole="button"
-                    accessibilityLabel={index === 0 ? (hasWallet ? "Show balance" : "Show data hub") : `Show promotion ${index}`}
+                    accessibilityLabel={index === 0
+                      ? (hasWallet ? "Show balance" : "Show data hub")
+                      : !loadingAds && index === slideCount - 1
+                        ? "Show advertising promo"
+                        : `Show ad ${index}`}
                     accessibilityState={{ selected: index === currentAdIndex }}
                     hitSlop={8}
                     style={[
