@@ -1275,7 +1275,12 @@ Deno.serve(async (req) => {
         ...(callerAuth?.user?.app_metadata || {}),
         ...(callerAuth?.user?.user_metadata || {}),
       };
-      const agentTier = String(callerMeta.tier_name || "").trim();
+      const storefrontTier = callerAuth?.user?.app_metadata?.storefront_tier;
+      const agentTier = String(
+        (storefrontTier?.super_agent_id === assignedSuperAgentId
+          ? storefrontTier?.name
+          : callerMeta.tier_name) ?? "",
+      ).trim();
 
       if (!assignedSuperAgentId) {
         return new Response(

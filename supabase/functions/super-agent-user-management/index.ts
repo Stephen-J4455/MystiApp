@@ -693,6 +693,9 @@ Deno.serve(async (req) => {
         await supabaseAdmin.auth.admin.createUser({
           email,
           password,
+          app_metadata: {
+            storefront_tier: { super_agent_id: user.id, name: tierResult.tierName },
+          },
           user_metadata: {
             full_name: fullName,
             business_name: businessName,
@@ -914,9 +917,30 @@ Deno.serve(async (req) => {
 
       const mergedMeta = { ...existingMeta, ...updatePayload };
 
+      let appMetadata;
+      if (userData?.tier_name !== undefined) {
+        const { data: targetProfile, error: profileError } = await supabaseAdmin
+          .from("user_profiles")
+          .select("role, super_agent_id")
+          .eq("id", targetAgentId)
+          .maybeSingle();
+        if (profileError) throw profileError;
+        if (targetProfile?.super_agent_id !== user.id || normalizeRole(targetProfile.role) !== "sub_agent") {
+          return new Response(JSON.stringify({ error: "Sub agent does not belong to this super agent" }), {
+            status: 403,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        }
+        appMetadata = {
+          ...existingUser.user.app_metadata,
+          storefront_tier: { super_agent_id: user.id, name: updatePayload.tier_name },
+        };
+      }
+
       const { data: updatedUser, error: updateError } =
         await supabaseAdmin.auth.admin.updateUserById(targetAgentId, {
           user_metadata: mergedMeta,
+          ...(appMetadata ? { app_metadata: appMetadata } : {}),
         });
 
       if (updateError) {
