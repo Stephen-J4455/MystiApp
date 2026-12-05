@@ -110,10 +110,16 @@ export async function loadStorefront(ownerId, packagePricing) {
 
 export async function loadStoreOrders(ownerId, page) {
   const first = page * orderPageSize;
-  return checked(await supabase.from("mysti_store_orders")
+  const orders = checked(await supabase.from("mysti_store_orders")
     .select("*")
     .eq("owner_id", ownerId).order("created_at", { ascending: false }).order("id")
     .range(first, first + orderPageSize));
+  if (!orders.length) return orders;
+  const credits = checked(await supabase.from("mysti_store_commissions")
+    .select("order_id,amount_pesewas")
+    .eq("seller_id", ownerId).in("order_id", orders.map((order) => order.id)));
+  const amounts = new Map(credits.map((credit) => [credit.order_id, credit.amount_pesewas]));
+  return orders.map((order) => ({ ...order, commission_pesewas: amounts.get(order.id) ?? null }));
 }
 
 export async function loadCommissionWallet(ownerId) {

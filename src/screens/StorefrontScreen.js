@@ -37,9 +37,7 @@ const storeSections = {
   Commission: "wallet-outline",
 };
 const statuses = {
-  pending: "Manual order", fulfilled: "Fulfilled", declined: "Declined", awaiting_payment: "Awaiting payment",
-  dispatching: "Paid · Sending to provider", sent_to_provider: "Paid · Sent to provider",
-  provider_review: "Paid · Needs provider review", test_paid: "Test payment verified",
+  fulfilled: "Fulfilled", declined: "Declined",
 };
 
 function orderStatusLabel(order) {
@@ -592,6 +590,8 @@ function GuestOrders({ ownerId }) {
       {orders.length === 0 && <Note>{page === 0 ? "No guest orders yet." : "No older orders."}</Note>}
       {orders.slice(0, orderPageSize).map((order) => <Panel key={order.id} title={`${order.network} · ${order.bundle}`}>
         <Note>GH₵{pesewasToCedis(order.price_pesewas)} · {orderStatusLabel(order)}</Note>
+        {order.commission_pesewas != null &&
+          <Note>Commission earned GH₵{pesewasToCedis(order.commission_pesewas)}</Note>}
         {!!order.provider_order_id && <Note selectable>Provider reference {order.provider_order_id}</Note>}
         <Note selectable>{order.phone}</Note>
         <Note>{orderDate.format(new Date(order.created_at))}</Note>

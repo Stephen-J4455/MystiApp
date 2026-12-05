@@ -218,10 +218,6 @@ if [[ "${SKIP_FUNCTIONS:-0}" != "1" ]]; then
     fi
     if [[ -n "$STAGING_ROOT" ]]; then
       cp -R "$FUNCTIONS_DIR/$fn" "$STAGING_ROOT/supabase/functions/$deploy_name"
-      for shared in import_map.json deno.json; do
-        [[ -f "$FUNCTIONS_DIR/$shared" ]] && \
-          cp "$FUNCTIONS_DIR/$shared" "$STAGING_ROOT/supabase/functions/$shared"
-      done
       run_step "Deploying edge function: $deploy_name" \
         supabase functions deploy "$deploy_name" --project-ref "$PROJECT_ID" \
         --workdir "$STAGING_ROOT" --use-api "${auth_flags[@]}"

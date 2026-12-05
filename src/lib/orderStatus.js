@@ -94,10 +94,10 @@ export function resolveStorefrontOrderStatus(order) {
 
 const storefrontStatusLabels = {
   awaiting_payment: "Awaiting payment",
-  dispatching: "Sending to provider",
-  sent_to_provider: "Sent to provider",
-  provider_review: "Needs provider review",
-  test_paid: "Test payment verified",
+  dispatching: "Processing",
+  sent_to_provider: "Processing",
+  provider_review: "Processing",
+  test_paid: "Test order",
 };
 
 /**

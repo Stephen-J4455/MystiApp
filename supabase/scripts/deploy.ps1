@@ -206,15 +206,6 @@ try {
                     $source = Join-Path $functionsDir $fn
                     $target = Join-Path $stagingFunctions $deployName
                     Copy-Item -Path $source -Destination $target -Recurse -Force
-
-                    # import_map.json / deno.json live beside the function
-                    # folders and the CLI reads them from the same root.
-                    foreach ($shared in @("import_map.json", "deno.json")) {
-                        $sharedPath = Join-Path $functionsDir $shared
-                        if (Test-Path $sharedPath) {
-                            Copy-Item -Path $sharedPath -Destination (Join-Path $stagingFunctions $shared) -Force
-                        }
-                    }
                 }
 
                 $authFlag = if ($fn -in @("partner-api", "edge-monitor")) { " --no-verify-jwt" } else { "" }

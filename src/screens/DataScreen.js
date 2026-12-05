@@ -49,6 +49,7 @@ import {
   getTransactionChargeAmount,
 } from "../lib/paymentSettings";
 import { getGhanaPhoneError, sanitizeGhanaPhone } from "../lib/ghanaPhone";
+import { hasProcessingRecipientOrder } from "../services/processingRecipientOrders";
 import { getPackageDescriptor, matchAgentPackagePrices, matchCurrentPackagePrices } from "../lib/superAgentPricing";
 
 // Tab order for the data-type switcher. The key must match the value returned
@@ -1084,6 +1085,31 @@ export default function DataScreen({ navigation, route }) {
     [visibleBundles, groupBundlesByNetwork],
   );
 
+  const canOrderForRecipient = async (phone, userId) => {
+    try {
+      if (!userId) {
+        const { data, error } = await supabase.auth.getUser();
+        if (error || !data?.user) {
+          showError("Authentication Error", "Please log in to make a purchase");
+          return false;
+        }
+        userId = data.user.id;
+      }
+      if (await hasProcessingRecipientOrder(supabase, userId, phone)) {
+        showError(
+          "Order Already Processing",
+          "You already have an order for this number. Wait until it is completed or cancelled before ordering again.",
+        );
+        return false;
+      }
+      return true;
+    } catch (error) {
+      console.error("Could not check processing orders:", error);
+      showError("Could Not Check Orders", "Please try again before continuing with payment.");
+      return false;
+    }
+  };
+
   const handlePurchaseForSelf = async (bundle) => {
     try {
       // Get current user
@@ -1105,6 +1131,8 @@ export default function DataScreen({ navigation, route }) {
         );
         return;
       }
+
+      if (!(await canOrderForRecipient(userPhone, user.id))) return;
 
       // Wallet purchases use the same base, markup, and 2% fee contract.
       const price = parseFloat(bundle.price.replace("Ghc ", ""));
@@ -1167,6 +1195,8 @@ export default function DataScreen({ navigation, route }) {
         showError("Invalid Phone Number", phoneError);
         return;
       }
+
+      if (!(await canOrderForRecipient(cleanPhone, user.id))) return;
 
       // Extract price as number (remove 'Ghc ' prefix)
       const price = parseFloat(bundle.price.replace("Ghc ", ""));
@@ -1513,10 +1543,11 @@ export default function DataScreen({ navigation, route }) {
   };
 
   const confirmWalletPurchase = async () => {
-    if (!walletConfirm) return;
+    if (!walletConfirm || walletPurchasing) return;
     setWalletPurchasing(true);
     const { bundle, phone } = walletConfirm;
     try {
+      if (!(await canOrderForRecipient(phone))) return;
       await handleSuperAgentWalletPurchase(bundle, phone);
     } finally {
       setWalletPurchasing(false);
@@ -1541,6 +1572,7 @@ export default function DataScreen({ navigation, route }) {
     }
 
     setRecipientModalVisible(false);
+    if (!(await canOrderForRecipient(cleanPhone))) return;
     if (isSuperAgentUser) {
       // Money leaves the wallet the moment the edge function runs, so confirm
       // the amount, recipient and resulting balance with the agent first.
@@ -2825,6 +2857,8 @@ export default function DataScreen({ navigation, route }) {
                     setPaystackLoading(true);
 
                     try {
+                      const phone = !isAgent && purchaseType === "self" ? userPhone : recipientPhone;
+                      if (!(await canOrderForRecipient(phone))) return;
                       if (
                         initializePayment &&
                         typeof initializePayment === "function"

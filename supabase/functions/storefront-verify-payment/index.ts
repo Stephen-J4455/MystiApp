@@ -2,6 +2,7 @@ type Package = { provider: "jehuca" | "bisdel"; id: string; network: string; typ
 type Payment = {
   reference: string; amount: number; email: string; phone: string; slug: string;
   is_test: boolean; status: string; updated_at: string; package: Package;
+  paystack_fee: number | null;
 };
 
 const readSecret = (name: string) => (Deno.env.get(name) ?? "").replace(/\0/g, "").trim();
@@ -81,10 +82,14 @@ async function dispatch(payment: Payment): Promise<string | null> {
 
 async function verify(reference: string, secret: string, isTest: boolean, webhook: boolean) {
   const [payment] = await database<Payment[]>(
-    `mysti_store_payments?select=reference,amount,email,slug,is_test,status,updated_at&reference=eq.${reference}`,
+    `mysti_store_payments?select=reference,amount,email,slug,is_test,status,updated_at,paystack_fee&reference=eq.${reference}`,
   );
   if (!payment || payment.is_test !== isTest) return webhook ? json("ignored") : json("not_found", 404);
-  if (payment.status !== "awaiting_payment") return json(asDisplayed(payment), 200, payment.slug);
+  const needsFee = !payment.is_test && payment.paystack_fee === null &&
+    ["dispatching", "sent_to_provider", "provider_review"].includes(payment.status);
+  if (payment.status !== "awaiting_payment" && !needsFee) {
+    return json(asDisplayed(payment), 200, payment.slug);
+  }
 
   const response = await fetch(`https://api.paystack.co/transaction/verify/${reference}`, {
     headers: { Authorization: `Bearer ${secret}` },
@@ -92,11 +97,11 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
   });
   const verification = await response.json().catch(() => null);
   if (response.status === 404 || (response.status === 400 && verification?.status === false)) {
-    return json("awaiting_payment", webhook ? 503 : 200, payment.slug);
+    return json(asDisplayed(payment), webhook ? 503 : 200, payment.slug);
   }
   if (!response.ok || verification?.status !== true) throw new Error("Paystack verification unavailable");
   const transaction = verification.data;
-  if (transaction?.status !== "success") return json("awaiting_payment", webhook ? 503 : 200, payment.slug);
+  if (transaction?.status !== "success") return json(asDisplayed(payment), webhook ? 503 : 200, payment.slug);
   const transactionId = String(transaction.id ?? "");
   if (transaction.reference !== reference || transaction.amount !== payment.amount ||
       transaction.currency !== "GHS" || transaction.domain !== (isTest ? "test" : "live") ||
@@ -105,10 +110,16 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
     return json("payment_mismatch", 409, payment.slug);
   }
 
-  const fee = transaction.fees;
+  const reportedFee = transaction.fees;
+  const fee = typeof reportedFee === "string" && /^\d+$/.test(reportedFee)
+    ? Number(reportedFee) : reportedFee;
+  const verifiedFee = Number.isSafeInteger(fee) && fee >= 0 && fee <= payment.amount ? fee : null;
+  if (needsFee && verifiedFee === null) {
+    return json(asDisplayed(payment), 200, payment.slug);
+  }
   const [claimed] = await database<Payment[]>("rpc/mysti_store_claim_payment", {
     p_reference: reference, p_transaction_id: transactionId,
-    p_paystack_fee: Number.isSafeInteger(fee) && fee >= 0 && fee <= payment.amount ? fee : null,
+    p_paystack_fee: verifiedFee,
   });
   if (!claimed) {
     const [current] = await database<Payment[]>(
