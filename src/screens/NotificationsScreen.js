@@ -21,6 +21,7 @@ import { fonts } from "../components/theme";
 // Notification kind -> icon + palette token. The old screen used hardcoded
 // hexes here, which were invisible (or invisible-wrong) in light mode.
 const KIND_META = {
+  high_priority: { icon: "warning", tint: "amber" },
   success: { icon: "checkmark-circle", tint: "mint" },
   info: { icon: "information-circle", tint: "sky" },
   security: { icon: "shield-checkmark", tint: "rose" },

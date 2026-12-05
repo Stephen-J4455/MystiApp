@@ -22,6 +22,7 @@ import {
   setupNotificationListeners,
 } from "./src/services/notifications";
 import UpdateNotification from "./src/components/UpdateNotification";
+import PriorityNotification from "./src/components/PriorityNotification";
 import InstallAppBanner from "./src/components/InstallAppBanner";
 import { ThemeProvider, useTheme } from "./src/contexts/ThemeContext";
 import { DockVisibilityProvider } from "./src/contexts/DockVisibilityContext";
@@ -49,6 +50,7 @@ function UnreadNotificationToast({ userId }) {
           .select("*")
           .eq("user_id", userId)
           .eq("read", false)
+          .or("type.is.null,type.neq.high_priority")
           .order("created_at", { ascending: false, nullsFirst: false })
           .order("id", { ascending: false })
           .limit(1);
@@ -585,7 +587,10 @@ export default function App() {
         <NotificationProvider>
           <ThemeProvider>
             {canEnterApp && fontsReady && authInitialized && user?.id && !isResettingPassword ? (
-              <UnreadNotificationToast userId={user.id} />
+              <>
+                <UnreadNotificationToast userId={user.id} />
+                <PriorityNotification key={user.id} userId={user.id} />
+              </>
             ) : null}
             {/* Wraps everything the navigator renders so every screen reads the
                 same authoritative role. Inside the theme but outside the

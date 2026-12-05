@@ -16,11 +16,15 @@ try {
 
   // Configure how notifications are displayed when app is in foreground
   Notifications.setNotificationHandler({
-    handleNotification: async () => ({
-      shouldShowAlert: true,
-      shouldPlaySound: true,
-      shouldSetBadge: true,
-    }),
+    handleNotification: async (notification) => {
+      const showBanner = notification.request.content.data?.type !== "high_priority";
+      return {
+        shouldShowBanner: showBanner,
+        shouldShowList: showBanner,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+      };
+    },
   });
 } catch (error) {
 }

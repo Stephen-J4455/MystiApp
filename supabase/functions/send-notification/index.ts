@@ -6,6 +6,21 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type",
 };
 
+type PushData = { type: string; userId?: string; timestamp: string };
+type PushToken = { push_token: string; platform?: string; token_type?: string; user_id: string };
+type ExpoMessage = { to: string; title: string; body: string; data: PushData; sound: string; priority: string };
+type FcmMessage = {
+  token: string;
+  notification: { title: string; body: string };
+  data: PushData;
+  android: { priority: string; notification: { sound: string; channelId: string } };
+};
+
+function errorMessage(error: unknown) {
+  return error && typeof error === "object" && "message" in error
+    ? String(error.message) : String(error);
+}
+
 // Helper function to convert to base64url encoding (required for JWT)
 function base64urlEncode(data: string | Uint8Array): string {
   let base64;
@@ -122,7 +137,7 @@ async function getFCMAccessToken(serviceAccount: any): Promise<string> {
     return tokenData.access_token;
   } catch (keyError) {
     console.error("Key import/signing error:", keyError);
-    throw new Error(`Failed to process private key: ${keyError.message}`);
+    throw new Error(`Failed to process private key: ${errorMessage(keyError)}`);
   }
 }
 
@@ -132,6 +147,7 @@ Deno.serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  let prioritySaved = false;
   try {
     // Parse request body first to check if it's for admin notifications
     const requestBody = await req.json();
@@ -172,6 +188,32 @@ Deno.serve(async (req) => {
         Deno.env.get("SUPABASE_ANON_KEY") ??
         "",
     );
+    const highPriority = type === "high_priority";
+    if (highPriority) {
+      if (typeof title !== "string" || !title.trim() || typeof message !== "string" || !message.trim()) {
+        return Response.json({ success: false, error: "A title and message are required" }, { status: 400, headers: corsHeaders });
+      }
+      const token = req.headers.get("authorization")?.match(/^Bearer (\S+)$/i)?.[1];
+      if (!token) return Response.json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders });
+      const { data: { user }, error: authError } = await supabaseClient.auth.getUser(token);
+      if (authError || !user) {
+        return Response.json({ success: false, error: "Unauthorized" }, { status: 401, headers: corsHeaders });
+      }
+      const { data: profile, error: profileError } = await supabaseClient.from("user_profiles")
+        .select("role").eq("id", user.id).maybeSingle();
+      if (profileError) throw profileError;
+      if (String(profile?.role ?? "").trim().toLowerCase() !== "admin") {
+        return Response.json({ success: false, error: "Admin access required" }, { status: 403, headers: corsHeaders });
+      }
+      if (sendToAdmins || typeof userId !== "string" || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(userId)) {
+        return Response.json({ success: false, error: "A recipient is required" }, { status: 400, headers: corsHeaders });
+      }
+      const { error: insertError } = await supabaseClient.from("notifications").insert({
+        user_id: userId, title, message, type, read: false, acknowledged_at: null,
+      });
+      if (insertError) throw insertError;
+      prioritySaved = true;
+    }
 
     // Determine which table to query based on sendToAdmins flag
     const tableName = sendToAdmins ? "admin_push_tokens" : "user_push_tokens";
@@ -181,7 +223,7 @@ Deno.serve(async (req) => {
 
     // Get push tokens from appropriate table
     // Try with token_type column first, fallback without it
-    let tokens = null;
+    let tokens: PushToken[] | null = null;
     let tokenError = null;
 
     let query = supabaseClient
@@ -228,6 +270,7 @@ Deno.serve(async (req) => {
     );
 
     if (!tokens || tokens.length === 0) {
+      if (prioritySaved) return Response.json({ success: true, pushSent: false }, { headers: corsHeaders });
       return new Response(
         JSON.stringify({
           success: false,
@@ -238,8 +281,8 @@ Deno.serve(async (req) => {
     }
 
     // Send push notifications to all user's devices
-    const expoMessages = [];
-    const fcmMessages = [];
+    const expoMessages: ExpoMessage[] = [];
+    const fcmMessages: FcmMessage[] = [];
 
     tokens.forEach((tokenData) => {
       const token = tokenData.push_token;
@@ -314,6 +357,7 @@ Deno.serve(async (req) => {
 
       if (!fcmServiceAccountJson) {
         console.error("FCM_SERVICE_ACCOUNT_JSON not configured!");
+        if (prioritySaved) return Response.json({ success: true, pushSent: false }, { headers: corsHeaders });
         return new Response(
           JSON.stringify({
             success: false,
@@ -437,17 +481,18 @@ Deno.serve(async (req) => {
             }
           } catch (fcmError) {
             console.error("FCM send error:", fcmError);
-            fcmResults.push({ success: false, error: fcmError.message });
+            fcmResults.push({ success: false, error: errorMessage(fcmError) });
           }
         }
         fcmResult = fcmResults;
       } catch (authError) {
         console.error("FCM authentication error:", authError);
+        if (prioritySaved) return Response.json({ success: true, pushSent: false }, { headers: corsHeaders });
         return new Response(
           JSON.stringify({
             success: false,
             error: "FCM authentication failed",
-            details: authError.message,
+            details: errorMessage(authError),
           }),
           {
             status: 500,
@@ -461,7 +506,7 @@ Deno.serve(async (req) => {
     // Try with title and type first, fallback to just message
     let notificationError = null;
 
-    if (sendToAdmins) {
+    if (!prioritySaved && sendToAdmins) {
       // For admin notifications, create notification for each admin
       const adminIds = tokens.map((t) => t.user_id || null).filter(Boolean);
 
@@ -505,7 +550,7 @@ Deno.serve(async (req) => {
           });
         }
       }
-    } else {
+    } else if (!prioritySaved) {
       // For user notifications, create single notification
       const { error: notifError1 } = await supabaseClient
         .from("notifications")
@@ -556,8 +601,9 @@ Deno.serve(async (req) => {
     );
   } catch (error) {
     console.error("Error in send-notification function:", error);
+    if (prioritySaved) return Response.json({ success: true, pushSent: false }, { headers: corsHeaders });
     return new Response(
-      JSON.stringify({ success: false, error: error.message }),
+      JSON.stringify({ success: false, error: errorMessage(error) }),
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
