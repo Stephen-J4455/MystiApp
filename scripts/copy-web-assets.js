@@ -38,6 +38,16 @@ for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
   copied += 1;
 }
 
+// Give the standalone policy stable font URLs alongside Expo's hashed assets.
+const policyFonts = path.join(dist, "assets", "privacy-policy");
+fs.mkdirSync(policyFonts, { recursive: true });
+for (const [source, filename] of [
+  ["@expo-google-fonts/fraunces/600SemiBold/Fraunces_600SemiBold.ttf", "fraunces.ttf"],
+  ["@expo-google-fonts/public-sans/400Regular/PublicSans_400Regular.ttf", "public-sans.ttf"],
+]) {
+  fs.copyFileSync(require.resolve(source), path.join(policyFonts, filename));
+}
+
 // Fail loudly rather than shipping a build that cannot boot. expo export
 // always writes dist/index.html, so its absence means something upstream
 // removed the SPA entry and every asset reference would 404.
