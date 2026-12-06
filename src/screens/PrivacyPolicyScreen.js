@@ -92,7 +92,7 @@ export default function PrivacyPolicyScreen({ navigation }) {
         <Text style={styles.sectionTitle}>7. Contact Us</Text>
         <Text style={styles.paragraph}>
           If you have any questions about this privacy policy, please contact us
-          at: privacy@expressdata.com
+          at: mystiwan456@gmail.com
         </Text>
       </ScrollView>
     </ThemedScreen>
