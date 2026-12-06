@@ -39,6 +39,7 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/api/") ||
     url.pathname.includes("supabase") ||
     url.pathname.startsWith("/auth/") ||
+    /^\/(?:pricacypolicy|privacypolicy|privacy-policy\.html)\/?$/.test(url.pathname) ||
     request.headers.has("authorization")
   ) {
     return;

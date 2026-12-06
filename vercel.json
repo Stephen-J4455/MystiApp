@@ -4,7 +4,15 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!_expo/|assets/|reset-password.html|manifest.json|service-worker.js|favicon.ico).*)",
+      "source": "/pricacypolicy",
+      "destination": "/privacy-policy.html"
+    },
+    {
+      "source": "/privacypolicy",
+      "destination": "/privacy-policy.html"
+    },
+    {
+      "source": "/((?!_expo/|assets/|reset-password.html|privacy-policy.html|manifest.json|service-worker.js|favicon.ico).*)",
       "destination": "/index.html"
     }
   ]
