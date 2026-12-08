@@ -97,7 +97,7 @@ export default function SuperAgentManagementScreen({ navigation }) {
 
   return (
     <ThemedScreen style={styles.safeArea}>
-      <View style={styles.header}>
+      <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButton}
@@ -107,13 +107,13 @@ export default function SuperAgentManagementScreen({ navigation }) {
         <Text style={styles.title}>Super Agent</Text>
       </View>
 
-      <ScrollView
+      <ScrollView dataSet={{ desktopPage: "cards" }}
         contentContainerStyle={[
           styles.content,
           { paddingBottom: dockBottomPadding },
         ]}
       >
-        <View style={styles.card}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.card}>
           <Text style={styles.cardTitle}>Management Center</Text>
           <Text style={styles.cardText}>
             Welcome{user?.email ? `, ${user.email}` : ""}. Your super agent
@@ -121,7 +121,7 @@ export default function SuperAgentManagementScreen({ navigation }) {
           </Text>
         </View>
 
-        <View style={styles.infoBanner}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.infoBanner}>
           <Ionicons name="information-circle" size={20} color={c.mint} />
           <Text style={styles.infoBannerText}>
             {isEnterprise

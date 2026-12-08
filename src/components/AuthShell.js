@@ -65,7 +65,7 @@ export function AuthShell({
   const { c, isDark } = useThemedStyles();
 
   return (
-    <View style={[s.root, { backgroundColor: c.canvas }]}>
+    <View dataSet={{ desktopLayout: "auth" }} style={[s.root, { backgroundColor: c.canvas }]}>
       <StatusBar
         translucent
         backgroundColor="transparent"
@@ -76,6 +76,7 @@ export function AuthShell({
           render the sheet still sits on a themed background rather than on
           whatever the OS default was. */}
       <LinearGradient
+        dataSet={{ desktopAuth: "brand" }}
         colors={[c.heroFrom, c.heroTo]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
@@ -111,7 +112,7 @@ export function AuthShell({
         </View>
       </LinearGradient>
 
-      <SafeAreaView style={s.sheet} edges={["bottom"]}>
+      <SafeAreaView dataSet={{ desktopAuth: "form" }} style={s.sheet} edges={["bottom"]}>
         <KeyboardAvoidingView
           style={s.sheetFlex}
           behavior={Platform.OS === "ios" ? "padding" : undefined}

@@ -1,9 +1,9 @@
+import { DesktopFlatList } from "../components/desktopLayout";
 ﻿import React, { useState, useEffect, useMemo } from "react";
 import {
   View,
   Text,
   TouchableOpacity,
-  FlatList,
   RefreshControl,
   ActivityIndicator,
   StatusBar,
@@ -17,6 +17,7 @@ import { useProfile } from "../contexts/ProfileContext";
 import { removeChannelSafe, uniqueTopic } from "../lib/realtime";
 import { getEdgeFunctionName } from "../lib/env";
 import { getEdgeFunctionErrorMessage } from "../lib/edgeFunctions";
+import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
 import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
 import { useNotification } from "../contexts/NotificationContext";
 import { useTheme } from "../contexts/ThemeContext";
@@ -492,6 +493,7 @@ const refreshProviderStatusesOneByOne = async (orders, table) => {
 };
 
 export default function HistoryScreen({ navigation }) {
+  const statusDisplay = useOrderStatusDisplay();
   const { c, isDark, statusTone: tones } = useTheme();
   // Edge-to-edge on Android with no navigator header, so the screen insets
   // itself. iOS already spaces this header, so the inset is Android-only.
@@ -1360,7 +1362,7 @@ export default function HistoryScreen({ navigation }) {
           header and empty components, so the scroll position, the pull to
           refresh and the "load more" trigger all belong to the same
           scrollable - the list itself. */}
-      <FlatList
+      <DesktopFlatList
         data={transactions.filter(
           (transaction) =>
             transaction?.source !== "wallet_topup" &&
@@ -1393,30 +1395,8 @@ export default function HistoryScreen({ navigation }) {
                             // only the wallet-funded shape.
                             const isSubAgentWalletOrder =
                               isSubAgent && transaction.orderType !== "agent";
-                                          // THE TWO STATUS COLUMNS, resolved independently.
-                                          //
-                                          // An order carries OUR internal state and the
-                                          // PROVIDER's mirrored one. They are read
-                                          // separately here, each guarded by
-                                          // `isRealStatus` so a corrupt boolean string
-                                          // ("true") can never become a status.
-                                          //
-                                          // `displayStatus` below is the RESOLVED status
-                                          // (internal lifecycle preferred) and is what the card's
-                                          // SPINE is coloured from. `DualStatus` resolves
-                                          // the same way, so the spine and the pill can
-                                          // never show different words.
-                                          const cardInternalStatus = isRealStatus(transaction.status)
-                              ? transaction.status.trim()
-                              : null;
-                                          const cardProviderStatus = isRealStatus(
-                              getProviderOrderStatus(transaction),
-                                          )
-                              ? getProviderOrderStatus(transaction).trim()
-                              : null;
-              // Resolved once and reused for the pill's colour AND its label,
-              // so the two can never come from different fields.
-              const displayStatus = resolveOrderStatus(transaction);
+              const cardInternalStatus = isRealStatus(transaction.status) ? transaction.status.trim() : null;
+              const displayStatus = resolveOrderStatus(transaction, statusDisplay);
               // `wallet_topups.status` is Paystack's vocabulary ('pending' |
               // 'success' | 'failed'), not the order vocabulary the tone map is
               // keyed on. Left unmapped here so a top-up is never dressed in an
@@ -1577,10 +1557,9 @@ export default function HistoryScreen({ navigation }) {
                                             Super agent settlement
                                           </Text>
                                           <View style={s.breakdownStatusRow}>
-                                            <DualStatus
+                                            <OrderStatusPill
                                               s={s}
-                                              internalStatus={cardInternalStatus}
-                                              providerStatus={cardProviderStatus}
+                                              status={displayStatus}
                                               toneOf={statusToneOf}
                                               labelOf={getStatusText}
                                             />
@@ -1673,32 +1652,9 @@ export default function HistoryScreen({ navigation }) {
                                                                   </View>
                                                                 ) : (
                     <View style={s.cardFoot}>
-                                          {/* THE STATUS.
-
-                                              ONE status, and it is the RESOLVED one - our
-                                              internal lifecycle value when it is real,
-                                              provider otherwise. That is the right answer to "what
-                                              state is this?", and it is the SAME value the
-                                              card's status SPINE is coloured from, so the
-                                              pill and the edge rule can never disagree.
-
-                                              The provider's status used to be shown beside
-                                              ours, under a "Provider" label. It is internal
-                                              information: a customer cannot call Jehucal and
-                                              cannot tell which of the two systems is right.
-                                              Showing both made a settled order look
-                                              undecided. The provider status is still fetched
-                                              and is persisted separately - it is simply not
-                                              narrated.
-
-                                              Rendered by `DualStatus`, the same component the
-                                              sub-agent branch uses - the two used to be separate
-                                              pills, which is how one of them ended up still showing a
-                                              single merged status. */}
-                                          <DualStatus
+                                          <OrderStatusPill
                                             s={s}
-                                            internalStatus={displayStatus}
-                                            providerStatus={cardProviderStatus}
+                                            status={displayStatus}
                                             toneOf={statusToneOf}
                                             labelOf={getStatusText}
                                             fill
@@ -2012,69 +1968,13 @@ export default function HistoryScreen({ navigation }) {
   );
 }
 
-/**
- * Both status columns, side by side.
- *
- * The two columns are genuinely different facts - our internal state and the
- * provider's mirrored one - and they can disagree. Collapsing them via
- * `resolveOrderStatus` picks the internal lifecycle state whenever it is real,
- * so a card can only ever show one status:
- *
- *     ours = completed, provider = processing
- *
- * reads as settled when the data has not actually landed.
- *
- * `toneOf` and `labelOf` are PASSED IN rather than imported or re-derived,
- * because `statusToneOf` closes over the palette from `useTheme` and cannot be
- * lifted to module scope. Passing them keeps this component reading from the
- * exact same resolver the card's spine colour uses, so the chip and the edge
- * rule can never disagree.
- *
- * THE PROVIDER COLUMN IS NOT SHOWN
- * --------------------------------
- * The provider's mirrored status used to be shown beside ours, under a
- * "Provider" label. It is hidden now.
- *
- * The reason is that it is INTERNAL INFORMATION. "Ours" and "Provider" are
- * two views of one order from two different systems, and a customer looking
- * at their transaction list has no way to act on the difference - they cannot
- * call Jehucal, and they certainly cannot tell which of the two is "right".
- * Showing them side by side made a settled order look undecided.
- *
- * So the card shows ONE status: the RESOLVED one, which is our internal
- * lifecycle value when it is real and the provider value otherwise. That is
- * the same value the card's status SPINE is coloured from, so the pill and the edge rule can never
- * disagree - which was the whole reason the two columns were ever shown side
- * by side.
- *
- * The provider status is still fetched and persisted separately. Hiding it is
- * a display decision, not a data decision.
- */
-function DualStatus({
-  s,
-  internalStatus,
-  providerStatus,
-  toneOf,
-  labelOf,
-  // Whether the status shares a row with something else that it must not crowd
-  // out. True in the card foot (the chevron lives beside it), false in the
-  // settlement panel (it owns the line).
-  fill = false,
-}) {
-  // THE RESOLVED STATUS: our internal lifecycle state when real, provider otherwise.
-  //
-  // This is exactly `resolveOrderStatus`'s rule, applied here so the pill and
-  // the card's spine colour cannot disagree. The spine is coloured from
-  // `resolveOrderStatus(transaction)`, and if the pill resolved the status a
-  // different way the two could show different words.
-  const resolved = internalStatus || providerStatus;
-
+function OrderStatusPill({ s, status, toneOf, labelOf, fill = false }) {
   return (
     <View style={[s.statusPair, fill ? { flex: 1 } : null]}>
-      {resolved ? (
-        <View style={[s.pill, { backgroundColor: toneOf(resolved).bg }]}>
-          <Text style={[s.pillText, { color: toneOf(resolved).color }]}>
-            {labelOf(resolved)}
+      {status ? (
+        <View style={[s.pill, { backgroundColor: toneOf(status).bg }]}>
+          <Text style={[s.pillText, { color: toneOf(status).color }]}>
+            {labelOf(status)}
           </Text>
         </View>
       ) : (
@@ -2434,7 +2334,6 @@ const buildStyles = (c, topInset = 0) =>
         //
         // It holds ONE status now. It used to hold two - "Ours" and
         // "Provider" - side by side, which is why the name is still a pair.
-        // The provider column was removed; see the note on `DualStatus`.
         statusPair: {
           flexDirection: "row",
                   // Wraps rather than compresses: a long status word ("Processing")

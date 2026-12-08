@@ -346,14 +346,14 @@ export default function SuperAgentAgentsScreen({ navigation }) {
                 ) : null}
               </View>
 
-      <KeyboardAwareScrollView
+      <KeyboardAwareScrollView dataSet={{ desktopPage: "split" }}
         style={styles.scroll}
         contentContainerStyle={{ paddingBottom: dockBottomPadding }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
         {!hasEnterpriseBadge ? (
-                  <View style={styles.card}>
+                  <View dataSet={{ desktopSpan: "true" }} style={styles.card}>
                     <View style={styles.restrictedIcon}>
                       <Ionicons name="lock-closed" size={28} color={c.amber} />
                     </View>
@@ -510,7 +510,7 @@ export default function SuperAgentAgentsScreen({ navigation }) {
           </View>
                   ) : null}
 
-        <View style={styles.card}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.card}>
           <Text style={styles.sectionTitle}>Assigned Agents</Text>
 
           {tiers.length === 0 ? (
@@ -526,7 +526,7 @@ export default function SuperAgentAgentsScreen({ navigation }) {
               No sub-agents have been created for you yet.
             </Text>
           ) : (
-            <View style={styles.agentList}>
+            <View dataSet={{ desktopLayout: "cards" }} style={styles.agentList}>
               {agents.map((agent) => {
                 const agentTier = agent.user_metadata?.tier_name || "";
                 // Absent from the map means the wallet read failed or has not

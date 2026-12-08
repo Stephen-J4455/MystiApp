@@ -554,7 +554,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
   return (
     <ThemedScreen style={styles.safeArea}>
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <View style={styles.header}>
+        <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
           <TouchableOpacity
             onPress={() => navigation.goBack()}
             style={styles.backButton}
@@ -580,7 +580,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                       sub-agents' HELD orders, which is the repair queue rather than the
                       business, so a sub-agent buying all day produced an almost-empty
                       ledger. */}
-                  <View style={styles.scopeRow}>
+                  <View dataSet={{ desktopFrame: "true" }} style={styles.scopeRow}>
                     {SCOPES.map((option) => {
                       const active = scope === option.key;
                       return (
@@ -610,7 +610,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                       super agent's own balance - showing them next to the real balance
                       would invite the two to be read as one number. */}
                   {scope === "roster" && subAgents.length > 0 ? (
-                    <View style={styles.rosterStrip}>
+                    <View dataSet={{ desktopFrame: "true" }} style={styles.rosterStrip}>
                       <Text style={styles.rosterStripTitle}>
                         {subAgents.length} sub-agent
                         {subAgents.length !== 1 ? "s" : ""} · mirrored balances
@@ -647,7 +647,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                       </Text>
                     </View>
                   ) : (
-                    <ScrollView contentContainerStyle={styles.content}>
+                    <ScrollView dataSet={{ desktopPage: "split" }} contentContainerStyle={styles.content}>
                       {transactions.map((tx, i) => {
                         // Held orders are the only rows here that can be retried, and the
                         // retry is only valid inside the 24h window.

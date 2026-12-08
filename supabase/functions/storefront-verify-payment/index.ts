@@ -2,7 +2,7 @@ type Package = { provider: "jehuca" | "bisdel"; id: string; network: string; typ
 type Payment = {
   reference: string; amount: number; email: string; phone: string; slug: string;
   is_test: boolean; status: string; updated_at: string; package: Package;
-  paystack_fee: number | null;
+  paystack_fee: number | null; checkout_charge_pesewas: number;
 };
 
 const readSecret = (name: string) => (Deno.env.get(name) ?? "").replace(/\0/g, "").trim();
@@ -82,7 +82,7 @@ async function dispatch(payment: Payment): Promise<string | null> {
 
 async function verify(reference: string, secret: string, isTest: boolean, webhook: boolean) {
   const [payment] = await database<Payment[]>(
-    `mysti_store_payments?select=reference,amount,email,slug,is_test,status,updated_at,paystack_fee&reference=eq.${reference}`,
+    `mysti_store_payments?select=reference,amount,email,slug,is_test,status,updated_at,paystack_fee,checkout_charge_pesewas&reference=eq.${reference}`,
   );
   if (!payment || payment.is_test !== isTest) return webhook ? json("ignored") : json("not_found", 404);
   const needsFee = !payment.is_test && payment.paystack_fee === null &&
@@ -103,7 +103,8 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
   const transaction = verification.data;
   if (transaction?.status !== "success") return json(asDisplayed(payment), webhook ? 503 : 200, payment.slug);
   const transactionId = String(transaction.id ?? "");
-  if (transaction.reference !== reference || transaction.amount !== payment.amount ||
+  const chargeTotal = payment.amount + payment.checkout_charge_pesewas;
+  if (transaction.reference !== reference || transaction.amount !== chargeTotal ||
       transaction.currency !== "GHS" || transaction.domain !== (isTest ? "test" : "live") ||
       transaction.customer?.email?.toLowerCase() !== payment.email || !/^\d+$/.test(transactionId)) {
     console.error("Storefront payment verification did not match", reference);
@@ -113,7 +114,7 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
   const reportedFee = transaction.fees;
   const fee = typeof reportedFee === "string" && /^\d+$/.test(reportedFee)
     ? Number(reportedFee) : reportedFee;
-  const verifiedFee = Number.isSafeInteger(fee) && fee >= 0 && fee <= payment.amount ? fee : null;
+  const verifiedFee = Number.isSafeInteger(fee) && fee >= 0 && fee <= chargeTotal ? fee : null;
   if (needsFee && verifiedFee === null) {
     return json(asDisplayed(payment), 200, payment.slug);
   }

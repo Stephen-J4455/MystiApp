@@ -18,7 +18,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import { supabase } from "../lib/supabase";
+import { desktopPageWidth } from "../components/desktopLayout";
 import { useProfile } from "../contexts/ProfileContext";
+import { formatOrderStatusLabel, resolveOrderStatus } from "../lib/orderStatus";
+import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
 import { useNotification } from "../contexts/NotificationContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
@@ -66,6 +69,8 @@ const statusTone = (status, tones) => {
     case "completed":
     case "success":
       return tones.completed;
+    case "delivered":
+      return { ...tones.completed, label: "Delivered" };
     case "processing":
       return tones.processing;
     case "pending":
@@ -276,11 +281,13 @@ function SectionHead({ eyebrow, title, action, onAction, styles, c }) {
 }
 
 export default function HomeScreen({ navigation }) {
+  const statusDisplay = useOrderStatusDisplay();
   const { c, isDark, statusTone: tones } = useTheme();
   const styles = useStyles(c);
   const isFocused = useIsFocused();
   const { width, fontScale } = useWindowDimensions();
-  const featureWidth = Math.max(1, width - FEATURE_GUTTER * 2);
+  const pageWidth = desktopPageWidth(width);
+  const featureWidth = Math.max(1, pageWidth - FEATURE_GUTTER * 2);
   const compactFeatures = featureWidth / fontScale < 600;
   const slideWidth = Math.min(featureWidth, Math.max(240, Math.floor(featureWidth * (compactFeatures ? 0.78 : 0.52))));
   const adStep = slideWidth + AD_GAP;
@@ -1544,7 +1551,7 @@ export default function HomeScreen({ navigation }) {
   return (
     <View style={styles.root}>
       <StatusBar style={isDark ? "light" : "dark"} />
-      <ScrollView
+      <ScrollView dataSet={{ desktopPage: "all" }}
         vertical
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[
@@ -1691,7 +1698,7 @@ export default function HomeScreen({ navigation }) {
             style={styles.adsScrollView}
             contentContainerStyle={[
               styles.adsScrollContent,
-              { paddingRight: Math.max(0, width - FEATURE_GUTTER - adStep) },
+              { paddingRight: Math.max(0, pageWidth - FEATURE_GUTTER - adStep) },
             ]}
             snapToInterval={adStep}
             bounces={false}
@@ -1977,7 +1984,7 @@ export default function HomeScreen({ navigation }) {
 
           {/* ---------- Quick services ---------- */}
           <Animated.View style={quickEntrance}>
-            <View style={styles.quickGrid}>
+            <View dataSet={{ desktopLayout: "dense" }} style={styles.quickGrid}>
               {quickActions.map((action) => (
                 <TouchableOpacity
                   key={action.key}
@@ -2018,7 +2025,7 @@ export default function HomeScreen({ navigation }) {
                 action="Analytics"
                 onAction={() => navigation.navigate("SuperAgentAnalytics")}
               />
-              <View style={styles.suiteGrid}>
+              <View dataSet={{ desktopLayout: "dense" }} style={styles.suiteGrid}>
                 {suiteItems.map((item) => (
                   <TouchableOpacity
                     key={item.key}
@@ -2053,13 +2060,13 @@ export default function HomeScreen({ navigation }) {
               action="Browse"
               onAction={() => navigation.navigate("Data")}
             />
-            <ScrollView
+            <ScrollView dataSet={{ desktopPage: "home-networks" }}
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.networkScrollContent}
             >
               {networkCards.map((card) => (
-                <TouchableOpacity
+                <TouchableOpacity dataSet={{ desktopNetworkCard: "true" }}
                   key={card.key}
                   style={styles.networkCardTouchable}
                   onPress={() =>
@@ -2164,7 +2171,7 @@ export default function HomeScreen({ navigation }) {
               onAction={() => navigation.navigate("History")}
             />
 
-            <View style={styles.activityCard}>
+            <View dataSet={{ desktopLayout: "split" }} style={styles.activityCard}>
               {loadingTransactions ? (
                 renderRecentTransactionPlaceholders()
               ) : transactions.length === 0 ? (
@@ -2190,7 +2197,10 @@ export default function HomeScreen({ navigation }) {
                 </View>
               ) : (
                 transactions.map((transaction, index) => {
-                  const tone = statusTone(transaction.status, tones);
+                  const status = resolveOrderStatus(transaction, statusDisplay);
+                  const tone = statusTone(status, tones) || (status
+                    ? { label: formatOrderStatusLabel(status), bg: c.surfaceHover, color: c.textSecondary }
+                    : null);
 
                   // A row from the roster carries pre-computed display fields
                   // (`normalizeActivityRow`); a row the super agent placed

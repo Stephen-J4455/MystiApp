@@ -116,11 +116,20 @@ export async function loadStoreOrders(ownerId, page) {
     .range(first, first + orderPageSize));
   if (!orders.length) return orders;
   const credits = checked(await supabase.from("mysti_store_commissions")
-    .select("order_id,amount_pesewas")
+    .select("*")
     .eq("seller_id", ownerId).in("order_id", orders.map((order) => order.id)));
-  const amounts = new Map(credits.map((credit) => [credit.order_id, credit.amount_pesewas]));
-  return orders.map((order) => ({ ...order, commission_pesewas: amounts.get(order.id) ?? null }));
+  const byOrder = new Map(credits.map((credit) => [credit.order_id, credit]));
+  return orders.map((order) => {
+    const credit = byOrder.get(order.id);
+    return {
+      ...order,
+      commission_pesewas: credit?.amount_pesewas ?? null,
+      commission_reversed: Boolean(credit?.reversed_at),
+    };
+  });
 }
+
+export const commissionWithdrawalReference = (id) => `COM-${id}`;
 
 export async function loadCommissionWallet(ownerId) {
   const [wallet, requests, transfers] = await Promise.all([

@@ -585,7 +585,7 @@ export default function SuperAgentPaystackScreen({ navigation }) {
 
   return (
     <ThemedScreen style={styles.safeArea}>
-      <View style={styles.header}>
+      <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButton}
@@ -625,7 +625,7 @@ export default function SuperAgentPaystackScreen({ navigation }) {
         )}
       </View>
 
-      <KeyboardAwareScrollView
+      <KeyboardAwareScrollView dataSet={{ desktopPage: "split" }}
         contentContainerStyle={styles.content}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
@@ -1076,7 +1076,7 @@ export default function SuperAgentPaystackScreen({ navigation }) {
         )}
 
         {/* Help Info Card */}
-        <View style={styles.helpCard}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.helpCard}>
           <Ionicons name="information-circle" size={20} color={c.mintDim} />
           <Text style={styles.helpText}>
             Your settlement account receives split payments from customer

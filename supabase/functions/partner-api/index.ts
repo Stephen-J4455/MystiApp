@@ -252,6 +252,8 @@ type Order = {
   order_id: string; owner_id: string; package_id: string; phone: string;
   status: string; price_pesewas: number; created_at: string; payload_digest?: string;
   provider_order_id?: string;
+  provider_status?: string | null;
+  provider_status_checked_at?: string | null;
 };
 type TopUp = {
   id: string; amount_pesewas: number; email: string;
@@ -262,11 +264,87 @@ const displayedStatus = (order: Order) =>
   order.status === "dispatching" && Date.now() - Date.parse(order.created_at) > 120_000
     ? "provider_review" : order.status;
 
-const orderResponse = (order: Order, status = 200) => json({
+const orderResponse = (order: Order, status = 200, orderStatus = displayedStatus(order)) => json({
   id: order.order_id, package_id: order.package_id, recipient: order.phone,
-  status: displayedStatus(order), amount_pesewas: order.price_pesewas,
+  status: orderStatus, amount_pesewas: order.price_pesewas,
   currency: "GHS", created_at: order.created_at,
 }, status);
+
+async function readProviderStatus(provider: Provider, reference: string) {
+  const bisdel = provider === "bisdel";
+  const key = bisdel ? readSecret("TELCOGH_API_KEY") || readSecret("BISDEL_DB") : readSecret("JEHUCA_API_KEY");
+  if (!key) return null;
+  const url = bisdel
+    ? `https://telcogh.com/api/v1/status?reference=${encodeURIComponent(reference)}`
+    : `https://backend.jehucale-business.com/api/orders/${encodeURIComponent(reference)}`;
+  const response = await serviceFetch(provider, "order-status", url, {
+    headers: { ...(bisdel ? { Authorization: `Bearer ${key}` } : { "X-API-Key": key }), Accept: "application/json" },
+    signal: AbortSignal.timeout(3500),
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  if (bisdel ? data?.status !== "success" : data?.status === false || data?.success === false) return null;
+  const entry = bisdel ? data?.data : Array.isArray(data?.payload) ? data.payload[0] : data?.payload;
+  const statuses = {
+    pending: "processing", queued: "processing", in_progress: "processing", processing: "processing",
+    success: "completed", successful: "completed", complete: "completed", completed: "completed",
+    fulfilled: "delivered", delivered: "delivered",
+    failure: "failed", failed: "failed", rejected: "failed",
+    canceled: "cancelled", cancelled: "cancelled", refunded: "refunded",
+  } as const;
+  for (const raw of [entry?.status, entry?.order_status, entry?.packages?.[0]?.status]) {
+    if (typeof raw !== "string") continue;
+    const normalized = raw.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (Object.hasOwn(statuses, normalized)) return statuses[normalized as keyof typeof statuses];
+  }
+  return null;
+}
+
+async function partnerOrderStatus(order: Order, isTest: boolean, scope: string) {
+  const internal = displayedStatus(order);
+  if (isTest || internal === "refunded" || !order.provider_order_id) return internal;
+  let reported: string | null = null;
+  try {
+    const provider = await database<Provider | null>("rpc/mysti_partner_status_provider", {
+      method: "POST", body: JSON.stringify({ p_package: order.package_id }),
+    });
+    if (provider !== "jehuca" && provider !== "bisdel") return internal;
+    reported = order.provider_status ?? null;
+    const query = `mysti_partner_orders?${scope}&order_id=eq.${order.order_id}`;
+    const now = Date.now();
+    const cutoff = new Date(now - 60_000).toISOString();
+    if (!order.provider_status_checked_at || Date.parse(order.provider_status_checked_at) < now - 60_000) {
+      // Reserve the refresh before making the external request.
+      const claimedAt = new Date(now).toISOString();
+      const claimed = await database<Array<{ order_id: string }>>(
+        `${query}&status=neq.refunded&or=(provider_status_checked_at.is.null,provider_status_checked_at.lt.${encodeURIComponent(cutoff)})&select=order_id`,
+        { method: "PATCH", headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ provider_status_checked_at: claimedAt }) },
+      );
+      if (claimed.length) {
+        const fresh = await readProviderStatus(provider, order.provider_order_id);
+        if (fresh) {
+          const updated = await database<Array<{ order_id: string }>>(
+            `${query}&status=neq.refunded&provider_status_checked_at=eq.${encodeURIComponent(claimedAt)}&select=order_id`,
+            { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ provider_status: fresh }) },
+          );
+          if (updated.length) reported = fresh;
+          else {
+            const [latest] = await database<Order[]>(query);
+            if (latest?.status === "refunded") return "refunded";
+            reported = latest?.provider_status ?? reported;
+          }
+        }
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof DatabaseRequestError && error.code === "PGRST202")) {
+      console.warn("Partner provider status unavailable:", error instanceof Error ? error.message : "Unknown error");
+    }
+  }
+  // A provider refund has no effect on the partner wallet until staff resolves it.
+  return reported === "refunded" ? "failed" : reported ?? internal;
+}
 
 async function input(request: Request): Promise<Data | null> {
   const raw = await request.text();
@@ -361,7 +439,7 @@ async function monitor(body: Data, scope: string) {
 async function orders(request: Request, partner: Partner, isTest: boolean, scope: string, id?: string) {
   if (request.method === "GET" && id && uuid.test(id)) {
     const [order] = await database<Order[]>(`mysti_partner_orders?${scope}&order_id=eq.${id}`);
-    return order ? orderResponse(order) : failure("order_not_found", 404);
+    return order ? orderResponse(order, 200, await partnerOrderStatus(order, isTest, scope)) : failure("order_not_found", 404);
   }
   if (request.method !== "POST" || id) return failure("route_not_found", 404);
   const body = await input(request);
@@ -377,7 +455,7 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
   const hash = await digest(JSON.stringify([packageId, phone, price]));
   const [previous] = await database<Order[]>(`mysti_partner_orders?${scope}&idempotency_key=eq.${key}`);
   if (previous) return previous.payload_digest === hash
-    ? orderResponse(previous) : failure("idempotency_conflict", 409);
+    ? orderResponse(previous, 200, await partnerOrderStatus(previous, isTest, scope)) : failure("idempotency_conflict", 409);
 
   const [quote] = await database<Quote[]>(
     `mysti_partner_packages?is_test=is.${isTest}&active=is.true&id=eq.${packageId}`,
@@ -410,7 +488,9 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
     });
   }
   const [order] = await database<Order[]>(query);
-  return order ? orderResponse(order, purchase.result === "created" ? 201 : 200) : failure("order_unavailable", 503);
+  return order
+    ? orderResponse(order, purchase.result === "created" ? 201 : 200, await partnerOrderStatus(order, isTest, scope))
+    : failure("order_unavailable", 503);
 }
 
 async function paystack(secret: string, path: string, body?: Data) {

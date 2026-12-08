@@ -21,6 +21,7 @@ import { getStatusTone, fonts } from "../components/theme";
 import { splitReceiptNumber } from "../lib/receiptNumber";
 import { formatOrderStatusLabel, resolveOrderStatus } from "../lib/orderStatus";
 import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
+import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
 import {
   canReorderHeldOrders,
   isHeldWindowElapsed,
@@ -104,6 +105,7 @@ const settlementStyles = StyleSheet.create({
 });
 
 export default function ReceiptScreen({ navigation, route }) {
+  const statusDisplay = useOrderStatusDisplay();
   // On web this route can be entered cold - deep link, reload, bookmark - so
   // there may be nothing behind it and `goBack()` would warn that no navigator
   // handled it. Same guard as HistoryScreen, ProfileScreen and
@@ -197,16 +199,12 @@ export default function ReceiptScreen({ navigation, route }) {
     }
   };
 
-  // A card tap passes a History row, which carries the internal and
-  // provider-specific status columns. The
-  // shared resolver picks our internal lifecycle status when it is real and
-  // falls back to provider status otherwise - NOT a plain `||` chain, which would let the
-  // corrupt boolean string "true" win and then render "Unknown" for an order we
-  // knew was completed. See lib/orderStatus.js.
+  // Apply the same display rule as the History card.
   const rawStatus = resolveOrderStatus(
     refreshedStorefrontOrder?.transaction === transaction && transaction
       ? { ...transaction, provider_status: refreshedStorefrontOrder.status }
       : transaction,
+    statusDisplay,
   );
   const isAgentOrder = transaction?.orderType === "agent";
   // A wallet top-up reaches this screen from History and from Home. It is not a
@@ -299,55 +297,6 @@ export default function ReceiptScreen({ navigation, route }) {
     ? topupStatusLabel
     : getStatusText(rawStatus);
 
-    // ===========================================================================
-    // BOTH STATUSES, NOT ONE
-    // ===========================================================================
-    // An order carries two status columns and they answer different questions:
-    //
-    //   `status`              OUR internal state. Written at creation, then by
-    //                         dispatch and the 24h expiry sweep. The app's own
-    //                         record of what it decided.
-    //   provider-specific order status - the PROVIDER's state, mirrored. Authoritative on
-    //                         whether data actually landed, and often newer than
-    //                         ours.
-    //
-    // THEY CAN DISAGREE - `status=completed` while the provider still says
-    // `processing` is the ordinary case, and it means the package has not
-    // arrived yet even though we think we finished.
-    //
-    // THAT GAP WAS ONCE SHOWN TO THE CUSTOMER, and it was a mistake. Both
-    // columns were rendered side by side under "Provider status" and "Our
-    // status", with a "Sources differ" flag and a note explaining which one to
-    // believe. It was built for a support audience - on a support ticket ("I
-    // paid and nothing arrived") that gap is the whole question - but this
-    // screen is the CUSTOMER's receipt. A customer cannot call the provider, and
-    // cannot tell which of the two is "right"; showing them that two systems
-    // disagree about their own order makes a settled purchase look undecided.
-    //
-    // So the panel shows ONE status: the resolved one, which is our internal
-    // lifecycle value when it is real and the provider value otherwise. That
-    // is the same value the history card shows and the same value its status
-    // spine is coloured from, so the receipt and the list can never disagree.
-    //
-    // The provider status is still fetched, still persisted, and still what the
-    // platform uses internally. It is simply not narrated to the customer.
-    //
-    // THE STATUS SHOWN TO THE CUSTOMER.
-    //
-    // `rawStatus` (the resolved status) is the only one that is rendered. The
-    // provider's own column is still fetched and persisted, and it is still
-    // what the platform uses internally to decide whether data actually
-    // landed - but it is not narrated here, because a customer cannot act on
-    // the difference between two systems' view of their own order.
-    //
-    // The two columns used to be shown side by side, under "Provider status"
-    // and "Our status", with a "Sources differ" flag and a note saying which
-    // one to believe. That was a support tool, on a customer-facing screen,
-    // and it made settled orders look undecided.
-    //
-    // A top-up has no provider leg at all - no package was dispatched - so the
-    // panel shows its Paystack status instead.
-
       // The settlement block belongs to a super agent looking at somebody else's
       // purchase. Gated on the ROW, not just the role: a super agent's own order is
       // still their own order, and showing them a "your margin" line over money they
@@ -366,7 +315,7 @@ export default function ReceiptScreen({ navigation, route }) {
         barStyle={isDark ? "light-content" : "dark-content"}
       />
 
-      <ScrollView style={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView dataSet={{ desktopPage: "split" }} style={s.content} showsVerticalScrollIndicator={false}>
               {/* Back button and page title on ONE line.
 
                   The button used to float at an absolute `top` while the title sat
@@ -379,7 +328,7 @@ export default function ReceiptScreen({ navigation, route }) {
 
                   The inset moves onto the row itself as padding, which is what
                   actually keeps the button clear of the Android status bar. */}
-              <View style={[s.contentHeader, { paddingTop: backTop - 6 }]}>
+              <View dataSet={{ desktopSpan: "true" }} style={[s.contentHeader, { paddingTop: backTop - 6 }]}>
                 <TouchableOpacity
                   style={s.backButton}
                   onPress={handleBack}
@@ -396,7 +345,7 @@ export default function ReceiptScreen({ navigation, route }) {
               </View>
 
                       {/* Receipt Header */}
-        <View style={s.receiptHeader}>
+        <View dataSet={{ desktopSpan: "true" }} style={s.receiptHeader}>
                   <Text style={s.receiptEyebrow}>
                     {isTopup
                       ? "Funding"
@@ -485,17 +434,6 @@ export default function ReceiptScreen({ navigation, route }) {
                                   ? tones.failed
                                   : tones.pending
                               )?.color
-                              // THE RESOLVED STATUS.
-                              //
-                              // `rawStatus` is the resolved status - our internal
-                              // value when it is real, the provider's otherwise. That is the
-                              // SAME value the history card shows and the SAME value
-                              // its status spine is coloured from, so the receipt and
-                              // the list can never disagree about an order.
-                              //
-                              // The provider's own column is deliberately not
-                              // narrated to the customer; it is fetched, persisted and
-                              // used internally, but it is not shown.
                               : rawStatus
                               ? getStatusColor(rawStatus)
                               : c.surfaceHover,
@@ -532,7 +470,7 @@ export default function ReceiptScreen({ navigation, route }) {
             the reorder function can actually act on, and only inside the 24h
             window. */}
         {showReorder ? (
-          <View style={s.reorderWrap}>
+          <View dataSet={{ desktopSpan: "true" }} style={s.reorderWrap}>
             <TouchableOpacity
               style={[s.reorderButton, reorderElapsed && s.reorderButtonClosed]}
               onPress={handleReorder}
@@ -834,7 +772,7 @@ export default function ReceiptScreen({ navigation, route }) {
         )}
 
         {/* Footer */}
-        <View style={s.footer}>
+        <View dataSet={{ desktopSpan: "true" }} style={s.footer}>
           <Text style={s.footerText}>
             Thank you for using Mystiwan-E-Business
           </Text>

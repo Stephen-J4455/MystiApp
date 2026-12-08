@@ -33,9 +33,10 @@ async function readCatalog(slug: string) {
     `user_profiles?select=role&id=eq.${store.owner_id}`,
   );
   if (!sellers.includes(profile?.role?.trim().toLowerCase() ?? "")) return json(null, 404);
-  const bundles = await database(
-    `mysti_store_published_bundles?select=id,network,bundle,price_pesewas&owner_id=eq.${store.owner_id}&order=network,price_pesewas,id`,
-  );
+  const [bundles, checkout_charge_bps] = await Promise.all([
+    database(`mysti_store_published_bundles?select=id,network,bundle,price_pesewas&owner_id=eq.${store.owner_id}&order=network,price_pesewas,id`),
+    database<number>("rpc/mysti_store_checkout_charge_bps", {}),
+  ]);
   return json({
     name: store.name,
     template: store.template ?? "grid",
@@ -44,6 +45,7 @@ async function readCatalog(slug: string) {
     store_icon: store.store_icon ?? "store",
     welcome_text: store.welcome_text ?? "",
     image_url: store.image_url ?? "",
+    checkout_charge_bps,
     contacts: {
       whatsapp: store.whatsapp ?? "",
       facebook: store.facebook_url ?? "",

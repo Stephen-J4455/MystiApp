@@ -160,7 +160,7 @@ export default function SuperAgentPricingScreen({ navigation, route }) {
 
   return (
     <ThemedScreen>
-      <View style={[base.header, { paddingTop: 18 + (Platform.OS === "android" ? top : 0), paddingBottom: 12 }]}>
+      <View dataSet={{ desktopFrame: "true" }} style={[base.header, { paddingTop: 18 + (Platform.OS === "android" ? top : 0), paddingBottom: 12 }]}>
         <TouchableOpacity onPress={() => navigation.goBack()} style={base.backButton} accessibilityLabel="Go back">
           <Ionicons name="arrow-back" size={24} color={c.textPrimary} />
         </TouchableOpacity>
@@ -175,7 +175,7 @@ export default function SuperAgentPricingScreen({ navigation, route }) {
         </TouchableOpacity>
       </View>
 
-      <View style={[styles.tabs, { backgroundColor: c.surface, borderColor: c.hairline }]} accessibilityRole="tablist">
+      <View dataSet={{ desktopFrame: "true" }} style={[styles.tabs, { backgroundColor: c.surface, borderColor: c.hairline }]} accessibilityRole="tablist">
         {tabs.map(({ key, label, icon }) => {
           const selected = tab === key;
           const color = selected ? c.onAccent : c.textSecondary;
@@ -199,7 +199,7 @@ export default function SuperAgentPricingScreen({ navigation, route }) {
       </View>
 
       {loadError ? (
-        <Text style={[styles.error, { color: c.rose, backgroundColor: `${c.rose}14` }]} accessibilityLiveRegion="polite">
+        <Text dataSet={{ desktopFrame: "true" }} style={[styles.error, { color: c.rose, backgroundColor: `${c.rose}14` }]} accessibilityLiveRegion="polite">
           {loadError}
         </Text>
       ) : null}

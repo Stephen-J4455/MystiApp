@@ -451,7 +451,7 @@ export default function AfaRegistrationScreen({ navigation }) {
 
   return (
     <ThemedScreen style={styles.safeArea}>
-      <View style={styles.header}>
+      <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => navigation.goBack()}
@@ -467,14 +467,14 @@ export default function AfaRegistrationScreen({ navigation }) {
         </View>
       </View>
 
-      <KeyboardAwareScrollView
+      <KeyboardAwareScrollView dataSet={{ desktopPage: "split" }}
         contentContainerStyle={[
           styles.content,
           Platform.OS !== "web" && { paddingBottom: dockBottomPadding },
         ]}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.hero}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.hero}>
           <View style={styles.heroIcon}>
             <Ionicons name="shield-checkmark" size={30} color={c.heroText} />
           </View>
@@ -493,7 +493,7 @@ export default function AfaRegistrationScreen({ navigation }) {
         </View>
 
         {activeRegistration && (
-          <View style={styles.activeCard}>
+          <View dataSet={{ desktopSpan: "true" }} style={styles.activeCard}>
             <View style={styles.activeTopRow}>
               <View style={styles.activeIdentity}>
                 <View style={styles.activeAvatar}>
@@ -661,8 +661,8 @@ export default function AfaRegistrationScreen({ navigation }) {
               </View>
             ) : null}
 
-            <View style={styles.formCard}>
-              <View style={styles.formHeaderRow}>
+            <View dataSet={{ desktopSpan: "true", desktopLayout: "split" }} style={styles.formCard}>
+              <View dataSet={{ desktopSpan: "true" }} style={styles.formHeaderRow}>
                 <View style={styles.formHeaderCopy}>
                   <Text style={styles.sectionTitle}>
                     {activeRegistration
@@ -703,8 +703,8 @@ export default function AfaRegistrationScreen({ navigation }) {
                 keyboardType="phone-pad"
                 maxLength={10}
               />
-              <Text style={styles.label}>ID type</Text>
-              <View style={styles.idTypeRow}>
+              <Text dataSet={{ desktopSpan: "true" }} style={styles.label}>ID type</Text>
+              <View dataSet={{ desktopSpan: "true" }} style={styles.idTypeRow}>
                 {["National ID", "Voters ID"].map((type) => (
                   <TouchableOpacity
                     key={type}
@@ -821,7 +821,7 @@ export default function AfaRegistrationScreen({ navigation }) {
               </View>
             ) : null}
 
-            <TouchableOpacity
+            <TouchableOpacity dataSet={{ desktopSpan: "true" }}
               style={[styles.payButton, submitting && styles.disabled]}
               onPress={submitRegistration}
               disabled={submitting}
@@ -843,7 +843,7 @@ export default function AfaRegistrationScreen({ navigation }) {
         )}
 
         {!settings?.is_enabled && !activeRegistration && (
-          <View style={styles.unavailable}>
+          <View dataSet={{ desktopSpan: "true" }} style={styles.unavailable}>
             <Ionicons name="time-outline" size={30} color={c.amber} />
             <Text style={styles.unavailableTitle}>
               Registration temporarily unavailable

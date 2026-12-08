@@ -41,7 +41,7 @@ curl "$MYSTI_BASE/orders/$ORDER_ID" -H "X-Mysti-API-Key: $MYSTI_KEY"
 
 Save the idempotency key before sending a request. Use the same key and payload after a timeout or server error. Reusing a key with a different payload returns `409`. An insufficient balance returns `402`. An API account is limited to 60 authenticated requests per minute per environment. Respect the `Retry-After` header on `429`.
 
-Live orders can be `dispatching`, `submitted`, `provider_review`, `delivered`, or `refunded`. Submitted means the provider accepted the request. Delivery confirmation and refunds are recorded by Mysti staff. If a provider response is uncertain, Mysti retains the debit for reconciliation. An admin can mark a checked order delivered or return the verified failed order's funds to the partner wallet.
+By default, live order statuses are `dispatching`, `submitted`, `provider_review`, `delivered`, or `refunded`. Submitted means the provider accepted the request. If an admin selects provider status for Jehuca or Bisdel, live orders may also report `processing`, `completed`, `failed`, or `cancelled`. A `refunded` response confirms that Mysti returned funds to the partner wallet. Mysti staff can mark an order delivered or refund it after reconciliation.
 
 Sandbox order placement and status checks use the sandbox order and wallet records. They never call Jehuca or Bisdel. The admin provider catalog can still read provider products when publishing packages for sandbox.
 

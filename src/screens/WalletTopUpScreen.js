@@ -734,13 +734,13 @@ export default function WalletTopUpScreen({ navigation }) {
   return (
     <ThemedScreen>
       <View style={styles.safeArea}>
-        <KeyboardAwareScrollView
+        <KeyboardAwareScrollView dataSet={{ desktopPage: "split" }}
           style={styles.content}
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.header}>
+          <View dataSet={{ desktopSpan: "true" }} style={styles.header}>
             <TouchableOpacity
               style={styles.backButton}
               onPress={() => navigation.goBack()}
@@ -813,7 +813,7 @@ export default function WalletTopUpScreen({ navigation }) {
               </View>
             </View>
 
-            <View style={styles.amountGrid}>
+            <View dataSet={{ desktopLayout: "cards" }} style={styles.amountGrid}>
               {predefinedAmounts.map((preset) => (
                 <TouchableOpacity
                   key={preset}
@@ -932,14 +932,14 @@ export default function WalletTopUpScreen({ navigation }) {
                 </Text>
               )}
             </TouchableOpacity>
-            <View style={styles.secureNote}>
+            <View dataSet={{ desktopSpan: "true" }} style={styles.secureNote}>
               <Ionicons name="lock-closed-outline" size={13} color={c.textMuted} />
               <Text style={styles.secureNoteText}>
                 Secure payment powered by Paystack
               </Text>
             </View>
             {fundsSuperAgent && (
-              <Text style={styles.fundingNote}>
+              <Text dataSet={{ desktopSpan: "true" }} style={styles.fundingNote}>
                 {superAgentName ? (
                   <>
                     The amount you pay is credited to {superAgentName}'s wallet

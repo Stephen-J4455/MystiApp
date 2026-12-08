@@ -6,7 +6,7 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
-  Dimensions,
+  useWindowDimensions,
   StatusBar,
   Alert,
 } from "react-native";
@@ -14,13 +14,17 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { BarChart } from "react-native-chart-kit";
 import { supabase } from "../lib/supabase";
+import { formatOrderStatusLabel, resolveOrderStatus } from "../lib/orderStatus";
+import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
 import { removeChannelSafe, uniqueTopic } from "../lib/realtime";
 import { useNotification } from "../contexts/NotificationContext";
 import colors from "../components/theme";
-
-const screenWidth = Dimensions.get("window").width;
+import { desktopPageWidth } from "../components/desktopLayout";
 
 export default function AgentDashboardScreen({ navigation }) {
+  const { width } = useWindowDimensions();
+  const [chartWidth, setChartWidth] = useState(0);
+  const statusDisplay = useOrderStatusDisplay();
   const [agent, setAgent] = useState(null);
   const [stats, setStats] = useState({
     totalOrders: 0,
@@ -274,13 +278,13 @@ export default function AgentDashboardScreen({ navigation }) {
         barStyle="dark-content"
       />
 
-      <ScrollView
+      <ScrollView dataSet={{ desktopPage: "split" }}
         style={styles.scrollView}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
       >
         {/* Integrated Header Section */}
-        <View style={styles.contentHeaderArea}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.contentHeaderArea}>
           <View style={styles.headerTop}>
             <View style={styles.headerLeft}>
               <View style={styles.avatarRing}>
@@ -314,7 +318,7 @@ export default function AgentDashboardScreen({ navigation }) {
         </View>
 
         {/* Stats Cards */}
-        <View style={styles.statsContainer}>
+        <View dataSet={{ desktopSpan: "true", desktopLayout: "metrics" }} style={styles.statsContainer}>
           <View style={styles.statCard}>
             <Ionicons name="cart-outline" size={30} color={colors.primary} />
             <Text style={styles.statNumber}>{stats.totalOrders}</Text>
@@ -354,10 +358,11 @@ export default function AgentDashboardScreen({ navigation }) {
             showsHorizontalScrollIndicator={false}
             bounces={false}
             style={styles.chartScrollView}
+            onLayout={({ nativeEvent }) => setChartWidth(nativeEvent.layout.width)}
           >
             <BarChart
               data={chartData}
-              width={Math.max(screenWidth - 40, chartData.labels.length * 60)}
+              width={Math.max(chartWidth || desktopPageWidth(width) - 40, chartData.labels.length * 60)}
               height={220}
               yAxisLabel="Ghc"
               chartConfig={{
@@ -387,8 +392,11 @@ export default function AgentDashboardScreen({ navigation }) {
         {/* Recent Orders */}
         <View style={styles.ordersContainer}>
           <Text style={styles.sectionTitle}>Recent Orders</Text>
+          <View dataSet={{ desktopLayout: "split" }}>
           {recentOrders.length > 0 ? (
-            recentOrders.map((order) => (
+            recentOrders.map((order) => {
+              const status = resolveOrderStatus(order, statusDisplay);
+              return (
               <View key={order.id} style={styles.orderItem}>
                 <View style={styles.orderInfo}>
                   <Text style={styles.orderId}>Order #{order.id}</Text>
@@ -403,21 +411,23 @@ export default function AgentDashboardScreen({ navigation }) {
                   <Text
                     style={[
                       styles.statusText,
-                      { color: getStatusColor(order.status) },
+                      { color: getStatusColor(status) },
                     ]}
                   >
-                    {order.status}
+                    {formatOrderStatusLabel(status)}
                   </Text>
                 </View>
               </View>
-            ))
+              );
+            })
           ) : (
-            <Text style={styles.noOrdersText}>No recent orders</Text>
+            <Text dataSet={{ desktopSpan: "true" }} style={styles.noOrdersText}>No recent orders</Text>
           )}
+          </View>
         </View>
 
         {/* Quick Actions */}
-        <View style={styles.actionsContainer}>
+        <View dataSet={{ desktopSpan: "true" }} style={styles.actionsContainer}>
           <TouchableOpacity
             style={styles.actionButton}
             onPress={() => navigation.navigate("History")}

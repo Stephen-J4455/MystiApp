@@ -1,7 +1,7 @@
+import { DesktopFlatList } from "../components/desktopLayout";
 import React, { useMemo, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   Modal,
   RefreshControl,
   StyleSheet,
@@ -110,7 +110,7 @@ export default function TiersPanel({ tiers, cards, roster, setTiers, refreshing,
 
   return (
     <>
-      <FlatList
+      <DesktopFlatList
         data={overview}
         keyExtractor={(tier) => tier.id === null ? "general" : String(tier.id)}
         contentContainerStyle={[styles.content, { paddingBottom: dockBottomPadding }]}

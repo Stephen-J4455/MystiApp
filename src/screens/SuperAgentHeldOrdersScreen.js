@@ -1,7 +1,7 @@
+import { DesktopFlatList } from "../components/desktopLayout";
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   Platform,
   StyleSheet,
   Text,
@@ -249,7 +249,7 @@ export default function SuperAgentHeldOrdersScreen({ navigation }) {
       {loading ? (
         <ActivityIndicator style={styles.loader} color={c.mint} />
       ) : (
-        <FlatList
+        <DesktopFlatList
           contentContainerStyle={styles.content}
           data={orders}
           keyExtractor={(item) => String(item.id)}

@@ -149,13 +149,13 @@ function ApiIntegrations({ navigation }) {
   const active = Boolean(key && !key.revoked_at);
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: c.canvas }]}>
-      <View style={styles.header}>
+      <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
         <Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={8} onPress={() => navigation.goBack()}>
           <Ionicons name="arrow-back" size={23} color={c.textPrimary} />
         </Pressable>
         <Text accessibilityRole="header" style={[styles.headerTitle, { color: c.textPrimary }]}>API Integrations</Text>
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView dataSet={{ desktopPage: "split" }} contentContainerStyle={styles.content}>
         <View style={[styles.wallet, { backgroundColor: c.heroVia }]}>
           <View style={styles.walletRow}>
             <Ionicons name="wallet-outline" size={24} color="#fff" />

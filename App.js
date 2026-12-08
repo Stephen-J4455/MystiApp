@@ -23,6 +23,7 @@ import {
 } from "./src/services/notifications";
 import UpdateNotification from "./src/components/UpdateNotification";
 import PriorityNotification from "./src/components/PriorityNotification";
+import PlayStorePrompt from "./src/components/PlayStorePrompt";
 import InstallAppBanner from "./src/components/InstallAppBanner";
 import { ThemeProvider, useTheme } from "./src/contexts/ThemeContext";
 import { DockVisibilityProvider } from "./src/contexts/DockVisibilityContext";
@@ -586,6 +587,7 @@ export default function App() {
       <SafeAreaProvider>
         <NotificationProvider>
           <ThemeProvider>
+            <PlayStorePrompt />
             {canEnterApp && fontsReady && authInitialized && user?.id && !isResettingPassword ? (
               <>
                 <UnreadNotificationToast userId={user.id} />

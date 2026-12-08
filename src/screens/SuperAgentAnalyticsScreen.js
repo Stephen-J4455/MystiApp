@@ -450,7 +450,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
 
   return (
     <ThemedScreen style={styles.safeArea}>
-      <View style={styles.header}>
+      <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
         <TouchableOpacity
           onPress={() => navigation.goBack()}
           style={styles.backButton}
@@ -477,7 +477,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
           <Text style={styles.loadingText}>Calculating your business...</Text>
         </View>
       ) : (
-        <ScrollView
+        <ScrollView dataSet={{ desktopPage: "split" }}
           contentContainerStyle={[
             styles.content,
             { paddingBottom: dockBottomPadding },
@@ -520,7 +520,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
             </View>
           </View>
 
-          <View style={styles.sectionHeader}>
+          <View dataSet={{ desktopSpan: "true" }} style={styles.sectionHeader}>
             <View>
                         <Text style={styles.sectionTitle}>Profit pace</Text>
               <Text style={styles.sectionSubtitle}>
@@ -529,7 +529,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
             </View>
             <Ionicons name="analytics" size={22} color={c.mint} />
           </View>
-          <View style={styles.periodGrid}>
+          <View dataSet={{ desktopLayout: "metrics", desktopSpan: "true" }} style={styles.periodGrid}>
             <MetricCard
               icon="sunny-outline"
               label="Today"
@@ -552,6 +552,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
             />
           </View>
 
+          <View>
           <View style={styles.sectionHeader}>
             <View>
                           <Text style={styles.sectionTitle}>14-day profit trend</Text>
@@ -568,6 +569,9 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
             <TrendChart data={analytics.daily_trend} />
           </View>
 
+          </View>
+
+          <View>
           <View style={styles.sectionHeader}>
                       <View>
                         <Text style={styles.sectionTitle}>Where the money goes</Text>
@@ -612,7 +616,9 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
                       />
                     </View>
 
-                    <View style={styles.healthRow}>
+          </View>
+
+                    <View dataSet={{ desktopSpan: "true" }} style={styles.healthRow}>
                           <View style={styles.healthCard}>
                             <Text style={styles.healthValue}>
                                                           {count(
@@ -644,7 +650,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
             </View>
           </View>
 
-          <View style={styles.sectionHeader}>
+          <View dataSet={{ desktopSpan: "true" }} style={styles.sectionHeader}>
             <View>
               <Text style={styles.sectionTitle}>Your sub-agents</Text>
               <Text style={styles.sectionSubtitle}>
@@ -679,7 +685,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
                         </View>
                       ))
                     ) : (
-                      <View style={styles.emptyCard}>
+                      <View dataSet={{ desktopSpan: "true" }} style={styles.emptyCard}>
                         <Ionicons name="people-outline" size={42} color={c.textMuted} />
                         <Text style={styles.emptyTitle}>No sub-agents yet</Text>
                         <Text style={styles.emptyText}>
@@ -689,7 +695,7 @@ export default function SuperAgentAnalyticsScreen({ navigation }) {
                       </View>
                     )}
 
-          <Text style={styles.footnote}>
+          <Text dataSet={{ desktopSpan: "true" }} style={styles.footnote}>
                       Cancelled and failed orders are excluded from every figure. Profit
                                 is your markup only: what your sub-agents paid, minus the{" "}
                                 {money(resellCost)} admin-set tier price you paid the platform

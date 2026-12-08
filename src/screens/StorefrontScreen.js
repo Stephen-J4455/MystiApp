@@ -12,9 +12,10 @@ import { copyToClipboard } from "../lib/clipboard";
 import { getProviderDisplayName } from "../lib/providerDisplay";
 import { formatOrderStatusLabel, resolveStorefrontOrderStatus } from "../lib/orderStatus";
 import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
+import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
 import {
   loadStorefront, loadStoreOrders, loadStorefrontAssignedPackages, orderPageSize, pesewasToCedis, resolveStoreOrder,
-  loadCommissionWallet, requestCommissionWithdrawal, transferCommission,
+  commissionWithdrawalReference, loadCommissionWallet, requestCommissionWithdrawal, transferCommission,
   deleteStorefront, saveStorefront, saveStoreTierSelection, savePackagePrice, selectedStoreTier, storeLink,
   defaultBranding, isStoreColor, safeStoreUrl, storeColors, storeContacts, storeIcons, storeTemplates, storeThemes,
 } from "../lib/storefront";
@@ -40,18 +41,18 @@ const statuses = {
   fulfilled: "Fulfilled", declined: "Declined",
 };
 
-function orderStatusLabel(order) {
-  const status = resolveStorefrontOrderStatus(order);
+function orderStatusLabel(order, rules) {
+  const status = resolveStorefrontOrderStatus(order, rules);
   return statuses[status] ?? formatOrderStatusLabel(status);
 }
 const orderDate = new Intl.DateTimeFormat("en-GH", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Africa/Accra",
 });
 
-function Panel({ title, children }) {
+function Panel({ title, children, dataSet }) {
   const { c } = useTheme();
-  return <View style={[styles.panel, { backgroundColor: c.surface, borderColor: c.hairline }]}>
-    <Text style={[styles.heading, { color: c.textPrimary }]}>{title}</Text>
+  return <View dataSet={dataSet} style={[styles.panel, { backgroundColor: c.surface, borderColor: c.hairline }]}>
+    <Text dataSet={{ desktopSpan: "true" }} style={[styles.heading, { color: c.textPrimary }]}>{title}</Text>
     {children}
   </View>;
 }
@@ -119,7 +120,7 @@ function StoreOverview({ store, link, onCopy, onShare, onOpen }) {
   const status = store?.deleted_at ? "Archived" : link ? "Published" : store ? "Unpublished" : "Setup required";
   const statusColor = link ? c.mint : c.textSecondary;
 
-  return <View style={styles.overview}>
+  return <View dataSet={{ desktopLayout: "split" }} style={styles.overview}>
     <View style={styles.overviewHeader}>
       <View style={styles.overviewIcon}>
         <Ionicons name="storefront-outline" size={25} color="#D1FAE5" accessible={false} />
@@ -151,7 +152,7 @@ function StoreOverview({ store, link, onCopy, onShare, onOpen }) {
 function StoreNavigation({ tabs, activeTab, disabled, onSelect }) {
   const { c } = useTheme();
 
-  return <View style={styles.sectionGrid} accessibilityRole="tablist" accessibilityLabel="Storefront sections">
+  return <View dataSet={{ desktopLayout: "dense" }} style={styles.sectionGrid} accessibilityRole="tablist" accessibilityLabel="Storefront sections">
     {tabs.map((label) => {
       const selected = activeTab === label;
       const color = selected ? c.mint : c.textPrimary;
@@ -187,49 +188,53 @@ function StoreAppearance({ draft, setDraft, disabled }) {
   const icon = storeIcons.find((option) => option.key === draft.store_icon);
   const previewText = dark ? "#F3F3FF" : "#17182D";
 
-  return <Panel title="Store appearance">
-    <Note>Template</Note>
-    <View style={styles.templateOptions}>
-      {storeTemplates.map(({ key, label, summary }) => <BrandChoice key={key} label={`${label} · ${summary}`} disabled={disabled}
-        selected={draft.template === key} onPress={() => setDraft({ ...draft, template: key })} />)}
+  return <Panel title="Store appearance" dataSet={{ desktopLayout: "split" }}>
+    <View style={styles.formGroup}>
+      <Note>Template</Note>
+      <View style={styles.templateOptions}>
+        {storeTemplates.map(({ key, label, summary }) => <BrandChoice key={key} label={`${label} · ${summary}`} disabled={disabled}
+          selected={draft.template === key} onPress={() => setDraft({ ...draft, template: key })} />)}
+      </View>
+      <Note>Theme</Note>
+      <View style={styles.row}>
+        {storeThemes.map(({ key, label }) => <BrandChoice key={key} label={label} disabled={disabled}
+          selected={draft.theme === key} onPress={() => setDraft({ ...draft, theme: key })} />)}
+      </View>
+      <Note>Accent color</Note>
+      <View style={styles.row}>
+        {storeColors.map(({ label, value }) => <BrandChoice key={value} label={label} swatch={value} disabled={disabled}
+          selected={draft.accent_color.toUpperCase() === value} onPress={() => setDraft({ ...draft, accent_color: value })} />)}
+      </View>
+      <Field label="Custom hex color" value={draft.accent_color} maxLength={7} editable={!disabled}
+        autoCapitalize="characters" autoCorrect={false} onChangeText={(accent_color) => setDraft({ ...draft, accent_color })} />
+      <Note>Store icon</Note>
+      <View style={styles.row}>
+        {storeIcons.map(({ key, label, symbol }) => <BrandChoice key={key} label={`${symbol} ${label}`} disabled={disabled}
+          selected={draft.store_icon === key} onPress={() => setDraft({ ...draft, store_icon: key })} />)}
+      </View>
+      <Field label="Welcome message" value={draft.welcome_text} maxLength={180} editable={!disabled} multiline
+        placeholder="Welcome to my data store" onChangeText={(welcome_text) => setDraft({ ...draft, welcome_text })} />
+      <Field label="Store image URL" value={draft.image_url} maxLength={500} editable={!disabled}
+        keyboardType="url" autoCapitalize="none" autoCorrect={false} placeholder="https://example.com/store.jpg"
+        onChangeText={(image_url) => setDraft({ ...draft, image_url })} />
+      <Note>Use a publicly accessible HTTPS image.</Note>
     </View>
-    <Note>Theme</Note>
-    <View style={styles.row}>
-      {storeThemes.map(({ key, label }) => <BrandChoice key={key} label={label} disabled={disabled}
-        selected={draft.theme === key} onPress={() => setDraft({ ...draft, theme: key })} />)}
-    </View>
-    <Note>Accent color</Note>
-    <View style={styles.row}>
-      {storeColors.map(({ label, value }) => <BrandChoice key={value} label={label} swatch={value} disabled={disabled}
-        selected={draft.accent_color.toUpperCase() === value} onPress={() => setDraft({ ...draft, accent_color: value })} />)}
-    </View>
-    <Field label="Custom hex color" value={draft.accent_color} maxLength={7} editable={!disabled}
-      autoCapitalize="characters" autoCorrect={false} onChangeText={(accent_color) => setDraft({ ...draft, accent_color })} />
-    <Note>Store icon</Note>
-    <View style={styles.row}>
-      {storeIcons.map(({ key, label, symbol }) => <BrandChoice key={key} label={`${symbol} ${label}`} disabled={disabled}
-        selected={draft.store_icon === key} onPress={() => setDraft({ ...draft, store_icon: key })} />)}
-    </View>
-    <Field label="Welcome message" value={draft.welcome_text} maxLength={180} editable={!disabled} multiline
-      placeholder="Welcome to my data store" onChangeText={(welcome_text) => setDraft({ ...draft, welcome_text })} />
-    <Field label="Store image URL" value={draft.image_url} maxLength={500} editable={!disabled}
-      keyboardType="url" autoCapitalize="none" autoCorrect={false} placeholder="https://example.com/store.jpg"
-      onChangeText={(image_url) => setDraft({ ...draft, image_url })} />
-    <Note>Use a publicly accessible HTTPS image.</Note>
-    <Note>Preview</Note>
-    <View style={[styles.appearancePreview, { backgroundColor: dark ? "#141526" : "#F7F7FF", borderTopColor: accent }]}>
-      {!!safeStoreUrl(draft.image_url) && <Image source={{ uri: safeStoreUrl(draft.image_url) }}
-        resizeMode="cover" accessibilityLabel="Store image preview" style={styles.storeImage} />}
-      <Text accessibilityElementsHidden style={styles.previewIcon}>{icon?.symbol}</Text>
-      <Text style={[styles.heading, { color: previewText }]}>{draft.name.trim() || "Your store name"}</Text>
-      {!!draft.welcome_text.trim() && <Text style={{ color: previewText }}>{draft.welcome_text}</Text>}
-      <View style={[styles.previewBundles, draft.template === "list" && styles.previewList]}>
-        {[0, 1, 2].map((item) => <View key={item} accessible={false} style={[styles.previewBundle, {
-          backgroundColor: dark ? "#323347" : "#DDDDEF", borderLeftColor: accent,
-          borderLeftWidth: draft.template === "showcase" ? 4 : 0,
-          height: draft.template === "list" ? 12 : 24,
-          flex: draft.template === "list" ? undefined : 1,
-        }]} />)}
+    <View style={styles.formGroup}>
+      <Note>Preview</Note>
+      <View style={[styles.appearancePreview, { backgroundColor: dark ? "#141526" : "#F7F7FF", borderTopColor: accent }]}>
+        {!!safeStoreUrl(draft.image_url) && <Image source={{ uri: safeStoreUrl(draft.image_url) }}
+          resizeMode="cover" accessibilityLabel="Store image preview" style={styles.storeImage} />}
+        <Text accessibilityElementsHidden style={styles.previewIcon}>{icon?.symbol}</Text>
+        <Text style={[styles.heading, { color: previewText }]}>{draft.name.trim() || "Your store name"}</Text>
+        {!!draft.welcome_text.trim() && <Text style={{ color: previewText }}>{draft.welcome_text}</Text>}
+        <View style={[styles.previewBundles, draft.template === "list" && styles.previewList]}>
+          {[0, 1, 2].map((item) => <View key={item} accessible={false} style={[styles.previewBundle, {
+            backgroundColor: dark ? "#323347" : "#DDDDEF", borderLeftColor: accent,
+            borderLeftWidth: draft.template === "showcase" ? 4 : 0,
+            height: draft.template === "list" ? 12 : 24,
+            flex: draft.template === "list" ? undefined : 1,
+          }]} />)}
+        </View>
       </View>
     </View>
   </Panel>;
@@ -238,11 +243,13 @@ function StoreAppearance({ draft, setDraft, disabled }) {
 function StoreContacts({ draft, setDraft, disabled }) {
   return <Panel title="Public contacts">
     <Note>Customers see the contact details you fill in on your storefront.</Note>
-    {storeContacts.map(({ key, label, placeholder, keyboardType }) => <Field
-      key={key} label={label} placeholder={placeholder} keyboardType={keyboardType ?? "url"}
-      editable={!disabled} value={draft[key]} autoCapitalize="none" autoCorrect={false}
-      maxLength={key === "whatsapp" ? 24 : key === "contact_email" ? 254 : 500}
-      onChangeText={(value) => setDraft({ ...draft, [key]: value })} />)}
+    <View dataSet={{ desktopLayout: "split" }} style={styles.formGroup}>
+      {storeContacts.map(({ key, label, placeholder, keyboardType }) => <Field
+        key={key} label={label} placeholder={placeholder} keyboardType={keyboardType ?? "url"}
+        editable={!disabled} value={draft[key]} autoCapitalize="none" autoCorrect={false}
+        maxLength={key === "whatsapp" ? 24 : key === "contact_email" ? 254 : 500}
+        onChangeText={(value) => setDraft({ ...draft, [key]: value })} />)}
+    </View>
   </Panel>;
 }
 
@@ -322,61 +329,63 @@ function PackagePricing({ items, saving, onSaveItem, superAgentId }) {
       <Note>{packages.length} {packages.length === 1 ? "package" : "packages"} · {packages.filter(({ package: pkg }) => savedPrices.has(pkg.catalog_key)).length} priced</Note>
       {!packages.length && <Note>{catalog.length ? "No packages match your filters." : "Your super agent hasn’t assigned any packages to your storefront tier."}</Note>}
     </>}
-    {packages.slice(0, visibleCount).map(({ package: pkg, tierPrice }) => {
-      const saved = savedPrices.get(pkg.catalog_key);
-      const key = pkg.catalog_key;
-      const editing = editingKey === (saved?.id ?? key);
-      const provider = pricingProvider(pkg);
-      return <View key={key} style={[styles.packageCard, {
-        backgroundColor: c.surfaceSunken, borderColor: editing ? c.mint : c.hairline,
-      }]}>
-        <View style={styles.packageHeader}>
-          <View style={styles.packageIdentity}>
-            <Text style={[styles.packageNetwork, { color: c.textSecondary }]}>{pkg.network}{provider ? ` · ${provider}` : ""}</Text>
-            <Text style={[styles.packageTitle, { color: c.textPrimary }]}>{pkg.bundle}</Text>
-          </View>
-          {editing ? <Switch accessibilityLabel="Available on storefront" value={item.active}
-            disabled={Boolean(saving)} onValueChange={(active) => setItem({ ...item, active })} />
-            : <View style={[styles.packageBadge, { backgroundColor: c.surface, borderColor: c.hairline }]}>
-                <Text style={[styles.packageBadgeText, { color: c.textSecondary }]}>
-                  {saved ? (saved.active ? "Available" : "Hidden") : "Unpriced"}
-                </Text>
-              </View>}
-        </View>
-        <View>
-          <Note>Super agent price</Note>
-          <Text style={[styles.packageTitle, { color: c.textPrimary }]}>GH₵{pesewasToCedis(tierPrice)}</Text>
-        </View>
-        {editing ? <>
-          <Note>{item.active ? "Available on storefront" : "Hidden from storefront"}</Note>
-          <Field label="Retail price (GH₵)" value={item.price} maxLength={9} editable={!saving}
-            keyboardType="decimal-pad" placeholder="0.00" onChangeText={(price) => setItem({ ...item, price })} />
-          <View style={styles.linkActions}>
-            <StoreLinkButton label="Cancel" icon="close-outline" disabled={Boolean(saving)} onPress={() => setItem(null)} />
-            <View style={styles.savePriceAction}>
-              <StoreLinkButton label="Save price" icon="checkmark-outline" primary
-                disabled={Boolean(saving) || !item.price.trim()} loading={saving === "price"} onPress={saveItem} />
+    <View dataSet={{ desktopLayout: "cards" }} style={styles.formGroup}>
+      {packages.slice(0, visibleCount).map(({ package: pkg, tierPrice }) => {
+        const saved = savedPrices.get(pkg.catalog_key);
+        const key = pkg.catalog_key;
+        const editing = editingKey === (saved?.id ?? key);
+        const provider = pricingProvider(pkg);
+        return <View key={key} style={[styles.packageCard, {
+          backgroundColor: c.surfaceSunken, borderColor: editing ? c.mint : c.hairline,
+        }]}>
+          <View style={styles.packageHeader}>
+            <View style={styles.packageIdentity}>
+              <Text style={[styles.packageNetwork, { color: c.textSecondary }]}>{pkg.network}{provider ? ` · ${provider}` : ""}</Text>
+              <Text style={[styles.packageTitle, { color: c.textPrimary }]}>{pkg.bundle}</Text>
             </View>
+            {editing ? <Switch accessibilityLabel="Available on storefront" value={item.active}
+              disabled={Boolean(saving)} onValueChange={(active) => setItem({ ...item, active })} />
+              : <View style={[styles.packageBadge, { backgroundColor: c.surface, borderColor: c.hairline }]}>
+                  <Text style={[styles.packageBadgeText, { color: c.textSecondary }]}>
+                    {saved ? (saved.active ? "Available" : "Hidden") : "Unpriced"}
+                  </Text>
+                </View>}
           </View>
-        </> : <View style={styles.packageHeader}>
-          <View style={styles.packageIdentity}>
-            <Note>Your retail price</Note>
-            <Text style={[styles.packageTitle, { color: c.textPrimary }]}>
-              {saved ? `GH₵${pesewasToCedis(saved.price_pesewas)}` : "—"}
-            </Text>
+          <View>
+            <Note>Super agent price</Note>
+            <Text style={[styles.packageTitle, { color: c.textPrimary }]}>GH₵{pesewasToCedis(tierPrice)}</Text>
           </View>
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(item) }}
-            accessibilityLabel={`${saved ? "Edit price for" : "Set price for"} ${bundleLabel(pkg)}`}
-            disabled={Boolean(item)} onPress={() => setItem(saved
-              ? { ...saved, price: pesewasToCedis(saved.price_pesewas) } : { ...emptyItem, package: pkg })}
-            style={({ pressed }) => [styles.packageEdit, { borderColor: c.hairline, backgroundColor: c.surface,
-              opacity: pressed || item ? 0.55 : 1 }]}>
-            <Ionicons name={saved ? "create-outline" : "add-outline"} size={17} color={c.textPrimary} accessible={false} />
-            <Text style={[styles.linkButtonLabel, { color: c.textPrimary }]}>{saved ? "Edit price" : "Set price"}</Text>
-          </Pressable>
-        </View>}
-      </View>;
-    })}
+          {editing ? <>
+            <Note>{item.active ? "Available on storefront" : "Hidden from storefront"}</Note>
+            <Field label="Retail price (GH₵)" value={item.price} maxLength={9} editable={!saving}
+              keyboardType="decimal-pad" placeholder="0.00" onChangeText={(price) => setItem({ ...item, price })} />
+            <View style={styles.linkActions}>
+              <StoreLinkButton label="Cancel" icon="close-outline" disabled={Boolean(saving)} onPress={() => setItem(null)} />
+              <View style={styles.savePriceAction}>
+                <StoreLinkButton label="Save price" icon="checkmark-outline" primary
+                  disabled={Boolean(saving) || !item.price.trim()} loading={saving === "price"} onPress={saveItem} />
+              </View>
+            </View>
+          </> : <View style={styles.packageHeader}>
+            <View style={styles.packageIdentity}>
+              <Note>Your retail price</Note>
+              <Text style={[styles.packageTitle, { color: c.textPrimary }]}>
+                {saved ? `GH₵${pesewasToCedis(saved.price_pesewas)}` : "—"}
+              </Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: Boolean(item) }}
+              accessibilityLabel={`${saved ? "Edit price for" : "Set price for"} ${bundleLabel(pkg)}`}
+              disabled={Boolean(item)} onPress={() => setItem(saved
+                ? { ...saved, price: pesewasToCedis(saved.price_pesewas) } : { ...emptyItem, package: pkg })}
+              style={({ pressed }) => [styles.packageEdit, { borderColor: c.hairline, backgroundColor: c.surface,
+                opacity: pressed || item ? 0.55 : 1 }]}>
+              <Ionicons name={saved ? "create-outline" : "add-outline"} size={17} color={c.textPrimary} accessible={false} />
+              <Text style={[styles.linkButtonLabel, { color: c.textPrimary }]}>{saved ? "Edit price" : "Set price"}</Text>
+            </Pressable>
+          </View>}
+        </View>;
+      })}
+    </View>
     {packages.length > visibleCount && <SecondaryButton title="Show more packages" icon="chevron-down-outline"
       onPress={() => setVisibleCount((count) => count + pricingPageSize)} />}
   </Panel>;
@@ -430,13 +439,13 @@ function CommissionWallet({ ownerId }) {
       };
     }
     try {
-      await requestCommissionWithdrawal({
+      const id = await requestCommissionWithdrawal({
         amount: pesewas, phone: payoutPhone, network, name: payoutName,
         requestKey: withdrawalIntent.current.key,
       });
       withdrawalIntent.current = null;
       setAmount("");
-      showSuccess("Withdrawal requested", "Your request is awaiting admin review.");
+      showSuccess("Withdrawal requested", `${commissionWithdrawalReference(id)} · Awaiting admin review.`);
       await refresh();
     } catch (failure) {
       showError("Withdrawal unavailable", failure.message);
@@ -471,54 +480,62 @@ function CommissionWallet({ ownerId }) {
     }
   };
 
-  return <Panel title="Commission wallet">
+  return <Panel title="Commission wallet" dataSet={{ desktopLayout: "split" }}>
     {!!error && <><Note error>{error}</Note><SecondaryButton title="Retry" onPress={refresh} /></>}
     {!wallet && !error && <ActivityIndicator />}
     {wallet && <>
-      <View style={[styles.balance, { backgroundColor: c.surfaceSunken, borderColor: c.hairline }]}>
+      <View dataSet={{ desktopSpan: "true" }} style={[styles.balance, { backgroundColor: c.surfaceSunken, borderColor: c.hairline }]}>
         <Note>Available commission</Note>
         <Text style={[styles.balanceAmount, { color: c.textPrimary }]}>GH₵{pesewasToCedis(wallet.available_pesewas)}</Text>
+        {wallet.available_pesewas < 0 && <Note>Future commissions will reduce this balance owed.</Note>}
       </View>
-      <Field label="Amount (GH₵)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" editable={!saving} />
-      <PrimaryButton title="Move to purchase wallet" onPress={() => setConfirmTransfer(true)}
-        disabled={!canTransfer || Boolean(saving) || !!error} loading={saving === "transfer"} />
-      <Note>{wallet.minimum_pesewas
-        ? `Minimum withdrawal · GH₵${pesewasToCedis(wallet.minimum_pesewas)}`
-        : "Withdrawals open once the admin sets a minimum."}</Note>
-      {!!wallet.minimum_pesewas && <>
-        <Field label="Mobile money number" value={phone} onChangeText={setPhone} keyboardType="phone-pad"
-          maxLength={24} editable={!saving} />
-        <Text style={[styles.packageNetwork, { color: c.textPrimary }]}>Mobile money network</Text>
-        <View style={styles.row} accessibilityRole="radiogroup">
-          {payoutNetworks.map(({ value, label }) => {
-            const selected = network === value;
-            return <Pressable key={value} accessibilityRole="radio"
-              accessibilityState={{ checked: selected, disabled: Boolean(saving) }}
-              disabled={Boolean(saving)} onPress={() => setNetwork(value)}
-              style={[styles.brandChoice, {
-                borderColor: selected ? c.mint : c.hairline,
-                backgroundColor: selected ? c.surfaceHover : c.surface,
-              }]}>
-              <Text style={{ color: c.textPrimary }}>{label}</Text>
-            </Pressable>;
-          })}
-        </View>
-        <Field label="Registered mobile money name" value={accountName} onChangeText={setAccountName}
-          maxLength={100} autoCapitalize="words" editable={!saving} />
-        <PrimaryButton title="Request withdrawal" onPress={request} loading={saving === "withdrawal"}
-          disabled={!canRequest || Boolean(saving) || !!error} />
-      </>}
-      {!!wallet.requests.length && <Panel title="Recent withdrawals">
-        {wallet.requests.map((row) => <Note key={row.id}>
-          {orderDate.format(new Date(row.created_at))} · GH₵{pesewasToCedis(row.amount_pesewas)} · {row.status}
-          {row.payout_reference ? ` · ${row.payout_reference}` : ""}
-        </Note>)}
-      </Panel>}
-      {!!wallet.transfers.length && <Panel title="Recent wallet transfers">
-        {wallet.transfers.map((row) => <Note key={row.request_key}>
-          {orderDate.format(new Date(row.created_at))} · GH₵{pesewasToCedis(row.amount_pesewas)}
-        </Note>)}
-      </Panel>}
+      <View style={styles.formGroup}>
+        <Field label="Amount (GH₵)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" editable={!saving} />
+        <PrimaryButton title="Move to purchase wallet" onPress={() => setConfirmTransfer(true)}
+          disabled={!canTransfer || Boolean(saving) || !!error} loading={saving === "transfer"} />
+        <Note>{wallet.minimum_pesewas
+          ? `Minimum withdrawal · GH₵${pesewasToCedis(wallet.minimum_pesewas)}`
+          : "Withdrawals open once the admin sets a minimum."}</Note>
+        {!!wallet.minimum_pesewas && <>
+          <Field label="Mobile money number" value={phone} onChangeText={setPhone} keyboardType="phone-pad"
+            maxLength={24} editable={!saving} />
+          <Text style={[styles.packageNetwork, { color: c.textPrimary }]}>Mobile money network</Text>
+          <View style={styles.row} accessibilityRole="radiogroup">
+            {payoutNetworks.map(({ value, label }) => {
+              const selected = network === value;
+              return <Pressable key={value} accessibilityRole="radio"
+                accessibilityState={{ checked: selected, disabled: Boolean(saving) }}
+                disabled={Boolean(saving)} onPress={() => setNetwork(value)}
+                style={[styles.brandChoice, {
+                  borderColor: selected ? c.mint : c.hairline,
+                  backgroundColor: selected ? c.surfaceHover : c.surface,
+                }]}>
+                <Text style={{ color: c.textPrimary }}>{label}</Text>
+              </Pressable>;
+            })}
+          </View>
+          <Field label="Registered mobile money name" value={accountName} onChangeText={setAccountName}
+            maxLength={100} autoCapitalize="words" editable={!saving} />
+          <PrimaryButton title="Request withdrawal" onPress={request} loading={saving === "withdrawal"}
+            disabled={!canRequest || Boolean(saving) || !!error} />
+        </>}
+      </View>
+      {(wallet.requests.length > 0 || wallet.transfers.length > 0) && <View style={styles.formGroup}>
+        {!!wallet.requests.length && <Panel title="Recent withdrawals">
+          {wallet.requests.map((row) => <Note key={row.id} selectable>
+            {orderDate.format(new Date(row.created_at))} · GH₵{pesewasToCedis(row.amount_pesewas)} · {row.status}
+            {`\nPayment reference ${commissionWithdrawalReference(row.id)}`}
+            {row.payout_reference && row.payout_reference !== commissionWithdrawalReference(row.id)
+              ? `\nPayout reference ${row.payout_reference}` : ""}
+          </Note>)}
+        </Panel>}
+        {!!wallet.transfers.length && <Panel title="Recent wallet transfers">
+          {wallet.transfers.map((row) => <Note key={row.request_key} selectable>
+            {orderDate.format(new Date(row.created_at))} · GH₵{pesewasToCedis(row.amount_pesewas)}
+            {`\nReference store-commission:${ownerId}:${row.request_key}`}
+          </Note>)}
+        </Panel>}
+      </View>}
     </>}
     <ConfirmDialog visible={confirmTransfer} title="Move commission to purchase wallet?"
       message={`GH₵${pesewasToCedis(pesewas)} will become available for data purchases.`}
@@ -528,6 +545,7 @@ function CommissionWallet({ ownerId }) {
 }
 
 function GuestOrders({ ownerId }) {
+  const { rules } = useOrderStatusDisplay();
   const { showError, showSuccess } = useNotification();
   const [orders, setOrders] = useState([]);
   const [page, setPage] = useState(0);
@@ -546,11 +564,12 @@ function GuestOrders({ ownerId }) {
       if (!active) return;
       setOrders(rows);
       refreshStorefrontOrderStatuses(rows.slice(0, orderPageSize))
-        .then((statuses) => {
+        .then(async (statuses) => {
           if (!active || !Object.keys(statuses).length) return;
-          setOrders((current) => current.map((row) => statuses[row.id]
-            ? { ...row, provider_status: statuses[row.id] }
-            : row));
+          if (rows.some((row) => statuses[row.id] && statuses[row.id] !== row.provider_status)) {
+            const refreshed = await loadStoreOrders(ownerId, page);
+            if (active) setOrders(refreshed);
+          }
         })
         .catch((error) => console.warn("Unable to refresh storefront statuses:", error));
     }).catch(() => {
@@ -588,19 +607,21 @@ function GuestOrders({ ownerId }) {
     <SecondaryButton title="Refresh orders" icon="refresh-outline" onPress={() => setReload((value) => value + 1)} />
     {loading ? <ActivityIndicator /> : error ? <Note error>Could not load guest orders.</Note> : <>
       {orders.length === 0 && <Note>{page === 0 ? "No guest orders yet." : "No older orders."}</Note>}
-      {orders.slice(0, orderPageSize).map((order) => <Panel key={order.id} title={`${order.network} · ${order.bundle}`}>
-        <Note>GH₵{pesewasToCedis(order.price_pesewas)} · {orderStatusLabel(order)}</Note>
-        {order.commission_pesewas != null &&
-          <Note>Commission earned GH₵{pesewasToCedis(order.commission_pesewas)}</Note>}
-        {!!order.provider_order_id && <Note selectable>Provider reference {order.provider_order_id}</Note>}
-        <Note selectable>{order.phone}</Note>
-        <Note>{orderDate.format(new Date(order.created_at))}</Note>
-        <Note selectable>Ref {order.id}</Note>
-        {order.status === "pending" && !order.admin_status && <View style={styles.row}>
-          <SecondaryButton title="Mark fulfilled" onPress={() => setConfirmation({ order, status: "fulfilled" })} />
-          <SecondaryButton title="Decline" onPress={() => setConfirmation({ order, status: "declined" })} />
-        </View>}
-      </Panel>)}
+      <View dataSet={{ desktopLayout: "cards" }} style={styles.formGroup}>
+        {orders.slice(0, orderPageSize).map((order) => <Panel key={order.id} title={`${order.network} · ${order.bundle}`}>
+          <Note>GH₵{pesewasToCedis(order.price_pesewas)} · {orderStatusLabel(order, rules)}</Note>
+          {order.commission_pesewas != null &&
+            <Note>Commission {order.commission_reversed ? "reversed" : "earned"} GH₵{pesewasToCedis(order.commission_pesewas)}</Note>}
+          {!!order.provider_order_id && <Note selectable>Provider reference {order.provider_order_id}</Note>}
+          <Note selectable>{order.phone}</Note>
+          <Note>{orderDate.format(new Date(order.created_at))}</Note>
+          <Note selectable>Ref {order.id}</Note>
+          {order.status === "pending" && !order.admin_status && <View style={styles.row}>
+            <SecondaryButton title="Mark fulfilled" onPress={() => setConfirmation({ order, status: "fulfilled" })} />
+            <SecondaryButton title="Decline" onPress={() => setConfirmation({ order, status: "declined" })} />
+          </View>}
+        </Panel>)}
+      </View>
       <View style={styles.row}>
         {page > 0 && <SecondaryButton title="Newer orders" onPress={() => setPage(page - 1)} />}
         {orders.length > orderPageSize && <SecondaryButton title="Older orders" onPress={() => setPage(page + 1)} />}
@@ -743,17 +764,24 @@ function StoreEditor({ ownerId, packagePricing, superAgentId, initialSection, op
       Linking.openURL(link).catch(() => showError("Could not open storefront", "Try opening the displayed link in your browser."));
     }} />
     <StoreNavigation tabs={tabs} activeTab={activeTab} disabled={Boolean(saving)} onSelect={setTab} />
-    {activeTab === "Store" && !store?.deleted_at && <Panel title="Store settings">
-      <Field label="Display name" value={draft.name} maxLength={80} editable={!saving}
-        onChangeText={(name) => setDraft({ ...draft, name })} />
-      <Field label="Link name" value={draft.slug} maxLength={48} editable={!saving}
-        autoCapitalize="none" autoCorrect={false} placeholder="ama-data"
-        onChangeText={(slug) => setDraft({ ...draft, slug })} />
-      <Note>Changing the link name replaces the old link.</Note>
-      <PublishControl published={draft.published} disabled={Boolean(saving)}
-        onChange={(published) => setDraft({ ...draft, published })} />
-      {saveButton}
-    </Panel>}
+    {activeTab === "Store" && <View dataSet={{ desktopLayout: store ? "split" : undefined }} style={styles.formGroup}>
+      {!store?.deleted_at && <Panel title="Store settings">
+        <Field label="Display name" value={draft.name} maxLength={80} editable={!saving}
+          onChangeText={(name) => setDraft({ ...draft, name })} />
+        <Field label="Link name" value={draft.slug} maxLength={48} editable={!saving}
+          autoCapitalize="none" autoCorrect={false} placeholder="ama-data"
+          onChangeText={(slug) => setDraft({ ...draft, slug })} />
+        <Note>Changing the link name replaces the old link.</Note>
+        <PublishControl published={draft.published} disabled={Boolean(saving)}
+          onChange={(published) => setDraft({ ...draft, published })} />
+        {saveButton}
+      </Panel>}
+      {store && <Panel title="Delete storefront">
+        <Note>Permanently remove your storefront, its listings, and its guest orders.</Note>
+        <SecondaryButton title="Delete storefront" icon="trash-outline"
+          onPress={() => { if (!saving) setConfirmDelete(true); }} />
+      </Panel>}
+    </View>}
     {activeTab === "Appearance" && <>
       <StoreAppearance draft={draft} setDraft={setDraft} disabled={Boolean(saving)} />
       {saveButton}
@@ -783,11 +811,6 @@ function StoreEditor({ ownerId, packagePricing, superAgentId, initialSection, op
     </>)}
     {activeTab === "Orders" && store && <GuestOrders ownerId={ownerId} />}
     {activeTab === "Commission" && <CommissionWallet ownerId={ownerId} />}
-    {activeTab === "Store" && store && <Panel title="Delete storefront">
-      <Note>Permanently remove your storefront, its listings, and its guest orders.</Note>
-      <SecondaryButton title="Delete storefront" icon="trash-outline"
-        onPress={() => { if (!saving) setConfirmDelete(true); }} />
-    </Panel>}
     <ConfirmDialog visible={confirmDelete} title="Delete storefront?" icon="trash-outline" tone="danger"
       message="This permanently deletes your storefront, its listings, any storefront-only tiers, and its guest order history. The public link stops working."
       confirmText="Delete permanently" onConfirm={removeStore}
@@ -815,8 +838,8 @@ export default function StorefrontScreen({ navigation, initialSection = "Store" 
 
   return <ThemedScreen>
     <SafeAreaView edges={["top", "left", "right"]} style={styles.safeArea}>
-      <ScreenHeader title="Storefront" onBack={back} />
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}>
+      <ScreenHeader dataSet={{ desktopFrame: "true" }} title="Storefront" onBack={back} />
+      <ScrollView dataSet={{ desktopPage: "all" }} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.content, { paddingBottom: bottomPadding }]}>
         {loading ? <ActivityIndicator /> : canManage
           ? <StoreEditor key={profile.id} ownerId={profile.id}
               packagePricing={isSubAgent} superAgentId={superAgentId} initialSection={initialSection} openTiers={openTiers} />
@@ -854,6 +877,7 @@ const styles = StyleSheet.create({
   sectionTile: { width: "30%", flexGrow: 1, minHeight: 70, padding: 8, gap: 5, borderWidth: 1, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   sectionLabel: { fontSize: 12, fontWeight: "700", textAlign: "center" },
   panel: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 12 },
+  formGroup: { gap: 12 },
   heading: { fontSize: 17, fontWeight: "700" },
   balance: { padding: 16, borderWidth: 1, borderRadius: 14, gap: 4 },
   balanceAmount: { fontSize: 28, fontWeight: "800", fontVariant: ["tabular-nums"] },

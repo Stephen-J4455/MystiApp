@@ -113,10 +113,11 @@ Deno.serve(async (request) => {
     if (raw.length > 4096) return json("invalid", 413);
     let input;
     try { input = JSON.parse(raw); } catch { return json("invalid", 400); }
-    const { slug: storeSlug, requestId, offerId, price, phone, network, bundle } = input ?? {};
+    const { slug: storeSlug, requestId, offerId, price, charge, phone, network, bundle } = input ?? {};
     const email = typeof input?.email === "string" ? input.email.trim().toLowerCase() : "";
     if (typeof storeSlug !== "string" || !slug.test(storeSlug) || typeof requestId !== "string" || !uuid.test(requestId) ||
         typeof offerId !== "string" || !uuid.test(offerId) || !Number.isInteger(price) || price < 1 || price > 10000000 ||
+        !Number.isInteger(charge) || charge < 0 || charge > price ||
         typeof phone !== "string" || !/^0[235]\d{8}$/.test(phone) ||
         !["MTN", "Telecel", "AT"].includes(network) || typeof bundle !== "string" || !bundle.trim() || bundle.length > 60 ||
         email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json("invalid", 400);
@@ -135,18 +136,20 @@ Deno.serve(async (request) => {
 
     const orderId = requestId.toLowerCase();
     const reference = `mysti-stf-${isTest ? "test" : "live"}-${orderId}`;
-    const result = await database<string>("rpc/mysti_store_reserve_payment", {
+    const result = await database<string>("rpc/mysti_store_reserve_charged_payment", {
       method: "POST",
       body: JSON.stringify({
         p_slug: storeSlug, p_offer_id: offerId, p_price: price, p_phone: phone, p_request_id: orderId,
         p_network: network, p_bundle: bundle, p_email: email, p_reference: reference,
-        p_is_test: isTest, p_package: providerPackage,
+        p_is_test: isTest, p_package: providerPackage, p_expected_charge: charge,
       }),
     });
     if (result !== "accepted") return json(result, 409);
 
-    const [payment] = await database<{ status: string; authorization_url: string | null }[]>(
-      `mysti_store_payments?select=status,authorization_url&reference=eq.${reference}`,
+    const [payment] = await database<{
+      status: string; authorization_url: string | null; amount: number; checkout_charge_pesewas: number;
+    }[]>(
+      `mysti_store_payments?select=status,authorization_url,amount,checkout_charge_pesewas&reference=eq.${reference}`,
     );
     if (payment?.status !== "awaiting_payment") return json("unavailable", 409);
     if (payment.authorization_url && validPaystackUrl(payment.authorization_url)) {
@@ -161,7 +164,7 @@ Deno.serve(async (request) => {
       headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({
-        email, amount: quote.price_pesewas, currency: "GHS", reference, callback_url: callback,
+        email, amount: payment.amount + payment.checkout_charge_pesewas, currency: "GHS", reference, callback_url: callback,
       }),
     });
     const paystack = await response.json();

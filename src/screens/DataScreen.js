@@ -1927,7 +1927,7 @@ export default function DataScreen({ navigation, route }) {
   const heroAccent = heroImage ? "#5CF0C8" : c.mintDim;
 
   const renderBundlePlaceholders = () => (
-    <View style={s.bundleList}>
+    <View dataSet={{ desktopLayout: "dense" }} style={s.bundleList}>
       {[0, 1, 2, 3, 4].map((index) => (
         <Animated.View
           key={`bundle-placeholder-${index}`}
@@ -1951,7 +1951,7 @@ export default function DataScreen({ navigation, route }) {
         barStyle={isDark ? "light-content" : "dark-content"}
       />
 
-      <ScrollView
+      <ScrollView dataSet={{ desktopPage: "all" }}
         contentContainerStyle={[
           s.scrollContent,
           { paddingTop: topInset, paddingBottom: dockPadding },
@@ -1966,6 +1966,7 @@ export default function DataScreen({ navigation, route }) {
             <ImageBackground
               source={heroImage}
               style={s.heroImage}
+              imageStyle={Platform.OS === "web" ? s.heroImageWeb : undefined}
               resizeMode="cover"
             >
               <View style={s.heroScrim} />
@@ -2090,7 +2091,7 @@ export default function DataScreen({ navigation, route }) {
           <View style={s.bundleList}>
             {Object.entries(visibleBundlesByNetwork).map(
               ([networkName, networkBundles]) => (
-                <View key={networkName} style={s.group}>
+                <View dataSet={{ desktopLayout: "dense" }} key={networkName} style={s.group}>
                   {networkBundles.map((bundle) => (
                     <TouchableOpacity
                       key={bundle.cardKey}
@@ -2170,7 +2171,7 @@ export default function DataScreen({ navigation, route }) {
             />
             <Text style={s.infoTitle}>Good to know</Text>
           </View>
-          <View style={s.infoList}>
+          <View dataSet={{ desktopLayout: "split" }} style={s.infoList}>
             {[
               "Data bundles activate automatically on purchase",
               "Validity starts from the moment of activation",
@@ -3193,6 +3194,7 @@ const buildStyles = (c) =>
     heroImage: {
       ...StyleSheet.absoluteFillObject,
     },
+    heroImageWeb: { width: "100%", height: "100%" },
     // Explicit top/left/right/bottom rather than absoluteFill: on Android
     // absoluteFill inside a background image can collapse to zero height.
     heroScrim: {

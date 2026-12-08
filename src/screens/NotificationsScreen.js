@@ -257,7 +257,7 @@ export default function NotificationsScreen({ navigation }) {
         barStyle={isDark ? "light-content" : "dark-content"}
       />
 
-      <ScrollView
+      <ScrollView dataSet={{ desktopPage: "all" }}
         contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
       >
@@ -300,7 +300,7 @@ export default function NotificationsScreen({ navigation }) {
         </View>
 
         {loading ? (
-          <View style={s.placeholderList}>
+          <View dataSet={{ desktopLayout: "cards" }} style={s.placeholderList}>
             {[0, 1, 2, 3].map((index) => (
               <Animated.View
                 key={`notification-placeholder-${index}`}
@@ -324,7 +324,7 @@ export default function NotificationsScreen({ navigation }) {
             message="Order updates and account alerts will show up here."
           />
         ) : (
-          <View style={s.list}>
+          <View dataSet={{ desktopLayout: "cards" }} style={s.list}>
             {notifications.map((notification) => {
               const meta = kindMeta(notification.status || "info");
               const title = titleOf(notification);

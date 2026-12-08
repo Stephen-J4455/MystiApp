@@ -479,7 +479,7 @@ export default function ProfileScreen({ navigation }) {
         barStyle={isDark ? "light-content" : "dark-content"}
       />
 
-      <ScrollView
+      <ScrollView dataSet={{ desktopPage: "split" }}
         contentContainerStyle={[
           s.scrollContent,
           { paddingBottom: dockPadding },
@@ -487,7 +487,7 @@ export default function ProfileScreen({ navigation }) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.header}>
+        <View dataSet={{ desktopSpan: "true" }} style={s.header}>
           <TouchableOpacity
             style={s.backButton}
             // On web the route can be entered cold via the URL (deep link,
@@ -514,7 +514,7 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
         {/* Identity hero */}
-        <View style={s.hero}>
+        <View dataSet={{ desktopSpan: "true" }} style={s.hero}>
           <LinearGradient
             colors={[c.heroFrom, c.heroTo]}
             start={{ x: 0, y: 0 }}
@@ -825,7 +825,7 @@ export default function ProfileScreen({ navigation }) {
         </View>
 
         {/* Sign out */}
-        <View style={s.signOutWrap}>
+        <View dataSet={{ desktopSpan: "true" }} style={s.signOutWrap}>
           <TouchableOpacity
             style={s.signOutButton}
             onPress={handleSignOut}

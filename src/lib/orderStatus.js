@@ -61,30 +61,32 @@ export const getProviderOrderStatus = (order) =>
 /**
  * Picks the status to show for an order row.
  *
- * The internal status wins when it is real. It represents Mysti's order
- * lifecycle (for example, processing once a provider accepts an order), while
- * the provider status is kept separately as the provider's fulfillment state.
- * The provider value is only a fallback when the internal status is absent.
+ * Applies the audience's presentation rule to the internal and provider
+ * statuses, falling back to the internal lifecycle when the provider has no status.
  *
  * @param {object|null} order an `orders` or `agent_orders` row
  * @returns {string|null} a status string, or null when neither field is real
  */
-export const resolveOrderStatus = (order) => {
-  if (order?.orderType === "storefront") return resolveStorefrontOrderStatus(order);
-  const internal = order?.status;
-  if (isRealStatus(internal)) return internal.trim();
-
+export const resolveOrderStatus = (order, { rules = {}, audience = "customer" } = {}) => {
+  if (order?.orderType === "storefront") return resolveStorefrontOrderStatus(order, rules);
+  const providerName = String(order?.provider_name || "jehuca").trim().toLowerCase();
+  const source = rules[`${audience}:${providerName}`];
+  const internal = isRealStatus(order?.status) ? order.status.trim() : null;
   const provider = getProviderOrderStatus(order);
-  if (isRealStatus(provider)) return provider.trim();
-
-  return null;
+  const reported = isRealStatus(provider) ? provider.trim() : null;
+  if (["held", "refunded", "expired"].includes(internal?.toLowerCase())) return internal;
+  if (source === "provider") return reported ?? internal;
+  if (source === "internal") return internal;
+  return internal ?? reported;
 };
 
-export function resolveStorefrontOrderStatus(order) {
+export function resolveStorefrontOrderStatus(order, rules = {}) {
+  const source = rules[`storefront:${order.provider_name}`];
+  if (["awaiting_payment", "test_paid"].includes(order.status)) return order.status;
+  const reported = order.status === "sent_to_provider" && isRealStatus(order.provider_status);
+  if (source === "provider" && reported) return order.provider_status;
   if (isRealStatus(order.admin_status)) return order.admin_status;
-  if (order.status === "sent_to_provider" && isRealStatus(order.provider_status)) {
-    return order.provider_status;
-  }
+  if (source !== "internal" && reported) return order.provider_status;
   if (order.status === "dispatching" &&
     Date.now() - Date.parse(order.payment_updated_at) > 120_000) {
     return "provider_review";

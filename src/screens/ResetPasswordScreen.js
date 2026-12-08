@@ -118,15 +118,15 @@ export default function ResetPasswordScreen({ navigation }) {
         barStyle="dark-content"
       />
       <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <View style={styles.content}>
-          <Image
+        <View dataSet={{ desktopFrame: "reading", desktopLayout: "split" }} style={styles.content}>
+          <Image dataSet={{ desktopSpan: "true" }}
             source={require("../../assets/mystiwan.png")}
             style={styles.logo}
             resizeMode="contain"
           />
-          <Text style={styles.brandName}>Mystiwan E-Business Center</Text>
-          <Text style={styles.title}>Reset Password</Text>
-          <Text style={styles.subtitle}>Enter your new password below</Text>
+          <Text dataSet={{ desktopSpan: "true" }} style={styles.brandName}>Mystiwan E-Business Center</Text>
+          <Text dataSet={{ desktopSpan: "true" }} style={styles.title}>Reset Password</Text>
+          <Text dataSet={{ desktopSpan: "true" }} style={styles.subtitle}>Enter your new password below</Text>
 
           <View style={styles.inputContainer}>
             <Text style={styles.label}>New Password</Text>
@@ -189,6 +189,7 @@ export default function ResetPasswordScreen({ navigation }) {
           </View>
 
           <TouchableOpacity
+            dataSet={{ desktopSpan: "true" }}
             style={styles.button}
             onPress={handleResetPassword}
             disabled={loading}
@@ -201,10 +202,10 @@ export default function ResetPasswordScreen({ navigation }) {
           </TouchableOpacity>
 
           {statusMessage ? (
-            <Text style={styles.statusMessage}>{statusMessage}</Text>
+            <Text dataSet={{ desktopSpan: "true" }} style={styles.statusMessage}>{statusMessage}</Text>
           ) : null}
 
-          <TouchableOpacity onPress={() => navigation.navigate("Login")}>
+          <TouchableOpacity dataSet={{ desktopSpan: "true" }} onPress={() => navigation.navigate("Login")}>
             <Text style={styles.link}>Back to Login</Text>
           </TouchableOpacity>
         </View>

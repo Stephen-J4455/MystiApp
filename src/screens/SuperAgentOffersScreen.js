@@ -1,7 +1,7 @@
+import { DesktopFlatList } from "../components/desktopLayout";
 import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -316,7 +316,7 @@ export default function OffersPanel({
   const all = [{ key: "all", label: "All" }];
   const providers = [...new Set(cards.map(({ pkg }) => providerOf(pkg)))];
   return (
-      <FlatList
+      <DesktopFlatList desktopColumns={[3, 4]}
         data={filteredCards}
         keyExtractor={(card) => card.key}
         renderItem={renderCard}

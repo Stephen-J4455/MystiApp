@@ -364,7 +364,7 @@ export default function SuperAgentLedgerScreen({ navigation }) {
                     onBack={() => navigation.goBack()}
                   />
 
-                  <ScrollView
+                  <ScrollView dataSet={{ desktopPage: "all" }}
                     contentContainerStyle={[styles.body, { paddingBottom: dockPadding }]}
                     showsVerticalScrollIndicator={false}
                     refreshControl={
@@ -415,7 +415,7 @@ export default function SuperAgentLedgerScreen({ navigation }) {
                     </View>
 
                     {loading ? (
-                      <View style={styles.cardDivided}>
+                      <View dataSet={{ desktopLayout: "split" }} style={styles.cardDivided}>
                         {[0, 1, 2, 3].map((index) => (
                           <View key={`ledger-skeleton-${index}`} style={styles.row}>
                             <View style={styles.rowBody}>
@@ -432,7 +432,7 @@ export default function SuperAgentLedgerScreen({ navigation }) {
                         message="Every credit and debit to your wallet will appear here, including your sub-agents' purchases and any refunds."
                       />
                     ) : (
-                      <View style={styles.cardDivided}>
+                      <View dataSet={{ desktopLayout: "split" }} style={styles.cardDivided}>
                         {entries.map((entry, index) => {
                           const isCredit =
                             String(entry.entry_type || "").trim().toLowerCase() ===

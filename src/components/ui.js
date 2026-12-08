@@ -459,10 +459,10 @@ export function useThemedStyles(shadowFn) {
   return { ...theme, styles };
 }
 
-export function ScreenHeader({ title, subtitle, onBack, action, onAction }) {
+export function ScreenHeader({ title, subtitle, onBack, action, onAction, dataSet }) {
   const { c, styles } = useThemedStyles();
   return (
-    <View style={styles.header}>
+    <View dataSet={dataSet} style={styles.header}>
       {onBack ? (
         <TouchableOpacity
           style={styles.backButton}

@@ -169,7 +169,7 @@ export default function SuperAgentTopUpHistoryScreen({ navigation }) {
   return (
     <ThemedScreen style={styles.safeArea}>
       <SafeAreaView style={styles.safeArea} edges={["top"]}>
-        <View style={styles.header}>
+        <View dataSet={{ desktopFrame: "true" }} style={styles.header}>
           <TouchableOpacity
             onPress={() => navigation.goBack()}
             style={styles.backButton}
@@ -185,7 +185,7 @@ export default function SuperAgentTopUpHistoryScreen({ navigation }) {
         </View>
 
         {summary && summary.count > 0 ? (
-          <View style={styles.summaryRow}>
+          <View dataSet={{ desktopFrame: "true" }} style={styles.summaryRow}>
             <View style={styles.summaryCard}>
               <Text style={styles.summaryLabel}>Credited to you</Text>
               <Text style={styles.summaryValue}>
@@ -207,7 +207,7 @@ export default function SuperAgentTopUpHistoryScreen({ navigation }) {
             <Text style={styles.loadingText}>Loading top-up history...</Text>
           </View>
         ) : (
-          <ScrollView
+          <ScrollView dataSet={{ desktopPage: "cards" }}
             contentContainerStyle={
               topUps.length ? styles.content : styles.emptyContent
             }
@@ -219,7 +219,7 @@ export default function SuperAgentTopUpHistoryScreen({ navigation }) {
             }
           >
             {topUps.length === 0 ? (
-              <View style={styles.centered}>
+              <View dataSet={{ desktopSpan: "true" }} style={styles.centered}>
                 <Ionicons
                   name="wallet-outline"
                   size={56}
