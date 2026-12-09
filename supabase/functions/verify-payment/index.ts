@@ -604,11 +604,46 @@ Deno.serve(async (req) => {
       admin: supabaseAdmin,
     });
 
-    if (identity.profileMissing) {
-      console.warn(
-        "[verify-payment] No user_profiles row; defaulted to sub_agent:",
-        identity.id,
-      );
+    const reply = (body: Record<string, unknown>, status = 200) => new Response(JSON.stringify(body), {
+      status, headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+    if (identity.profileMissing) return reply({ error: "Account profile required" }, 403);
+
+    const request = await req.json();
+    const action = request.action ?? "purchase";
+    const isTest = resolvePaystackKeys(req).isTest;
+    const recovery = supabaseAdmin.from("mysti_payment_recovery");
+    let payment;
+    if (!request.wallet_order) {
+      if (!["register", "purchase", "check", "confirm"].includes(action) ||
+          typeof request.reference !== "string" || !/^ref_[A-Za-z0-9._=-]{4,96}$/.test(request.reference)) {
+        return reply({ error: "Invalid payment request" }, 400);
+      }
+      if (["register", "purchase"].includes(action)) {
+        const { action: _action, user_id: _user, ...checkout } = request;
+        if (JSON.stringify(checkout).length > 4096 || !checkout.offer_id || !checkout.recipient_phone ||
+            !Number.isFinite(Number(checkout.amount)) || Number(checkout.amount) <= 0) {
+          return reply({ error: "Invalid checkout" }, 400);
+        }
+        const { error } = await recovery.upsert({
+          reference: request.reference, user_id: user.id, is_test: isTest, kind: "order", checkout,
+        }, { onConflict: "reference", ignoreDuplicates: true });
+        if (error) throw error;
+      }
+      const { data, error } = await recovery.select("checkout, proof, completed_at")
+        .eq("reference", request.reference).eq("user_id", user.id).eq("is_test", isTest).eq("kind", "order").maybeSingle();
+      if (error) throw error;
+      if (!data) return reply({ error: "Payment unavailable" }, 404);
+      payment = data;
+      if (action === "register") {
+        return payment.completed_at || JSON.stringify(payment.checkout) === "{}"
+          ? reply({ error: "Checkout reference already used" }, 409) : reply({ success: true });
+      }
+      if (action === "confirm" && !payment.proof) {
+        return reply({ error: "Verify this payment before confirming" }, 409);
+      }
+    } else if (action !== "purchase") {
+      return reply({ error: "Invalid payment request" }, 400);
     }
 
     const {
@@ -629,7 +664,7 @@ Deno.serve(async (req) => {
       network,
       super_agent_id,
       provider_name,
-    } = await req.json();
+    } = payment?.checkout ?? request;
 
     console.log("Received request with params:", {
       reference,
@@ -661,6 +696,7 @@ Deno.serve(async (req) => {
         .from("orders")
         .select("id, status, jehuca_order_id")
         .eq("payment_reference", normalizedReference)
+        .eq("user_id", user.id)
         .maybeSingle();
 
       if (existing) {
@@ -680,6 +716,7 @@ Deno.serve(async (req) => {
         .from("agent_orders")
         .select("id, status, jehuca_order_id")
         .eq("payment_reference", normalizedReference)
+        .eq("agent_id", user.id)
         .maybeSingle();
 
       if (existingAgent) {
@@ -1429,7 +1466,7 @@ Deno.serve(async (req) => {
     // Verify payment with Paystack
     const paystackKeys = resolvePaystackKeys(req);
     const paystackSecret = paystackKeys.secret;
-    if (!paystackSecret) {
+    if (!payment?.proof && !paystackSecret) {
       console.error(
         `Paystack secret not configured (keySet=${paystackKeys.keySet}). Set ${
           paystackKeys.isTest
@@ -1448,8 +1485,8 @@ Deno.serve(async (req) => {
 
     // Verify the payment with Paystack
     console.log("Verifying payment with Paystack for reference:", reference);
-    const verifyResponse = await fetch(
-      `https://api.paystack.co/transaction/verify/${reference}`,
+    const verifyResponse = payment?.proof ? null : await fetch(
+      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
       {
         method: "GET",
         headers: {
@@ -1459,21 +1496,21 @@ Deno.serve(async (req) => {
       },
     );
 
-    const verifyData = await verifyResponse.json();
-    console.log("Paystack verification response:", verifyData);
-    console.log("Payment channel:", verifyData.data?.channel);
-    console.log("Payment bank:", verifyData.data?.authorization?.bank);
+    const verifyData = payment?.proof ?? await verifyResponse?.json();
 
     if (
-      !verifyResponse.ok ||
-      verifyData.status !== true ||
-      verifyData.data.status !== "success"
+      verifyResponse?.ok === false ||
+      verifyData?.status !== true ||
+      verifyData.data?.status !== "success" ||
+      verifyData.data.reference !== reference ||
+      verifyData.data.currency !== "GHS" ||
+      !user.email || verifyData.data.customer?.email?.toLowerCase() !== user.email.toLowerCase()
     ) {
-      console.error("Payment verification failed:", verifyData);
+      if (action === "check") return reply({ found: false });
+      console.error("Order payment verification did not match", { reference });
       return new Response(
         JSON.stringify({
           error: "Payment verification failed",
-          details: verifyData,
         }),
         {
           status: 400,
@@ -1849,6 +1886,20 @@ Deno.serve(async (req) => {
         },
       );
     }
+    if (!payment?.proof) {
+      const paid = verifyData.data;
+      const proof = { status: true, data: {
+        id: paid.id, status: paid.status, reference: paid.reference, currency: paid.currency, amount: paid.amount,
+        paid_at: paid.paid_at, channel: paid.channel, authorization: { bank: paid.authorization?.bank },
+        customer: { email: paid.customer?.email }, subaccount: { subaccount_code: paid.subaccount?.subaccount_code },
+        subaccount_code: paid.subaccount_code,
+      } };
+      const { error } = await recovery.update({ proof })
+        .eq("reference", reference).eq("user_id", user.id).is("completed_at", null);
+      if (error) throw error;
+    }
+    if (action === "check") return reply({ found: true });
+
     const rawProviderType = String(
       provider_type || offer?.type || "",
     ).toUpperCase();
@@ -1928,7 +1979,7 @@ Deno.serve(async (req) => {
         // 'processing', not 'pending'. Same reasoning as the customer path: the
         // payment is verified before this insert, and `dispatch-order`
         // downgrades to 'pending' on a genuine provider deferral.
-        status: "processing",
+        status: action === "confirm" ? "pending" : "processing",
         transaction_status: verifyData.data.status,
         // Persisted so the replay guard above can find this order, and so the
         // partial unique index from migration 20260926_008 can reject a
@@ -1986,7 +2037,7 @@ Deno.serve(async (req) => {
         // row is written, so the order is live. `dispatch-order` downgrades it
         // to 'pending' if the provider is unfunded or rejects it, which is what
         // keeps "waiting on the provider" distinguishable from "in flight".
-        status: "processing",
+        status: action === "confirm" ? "pending" : "processing",
         payment_reference: reference,
         is_self: isSelfPurchase,
         data_amount: orderTitle,

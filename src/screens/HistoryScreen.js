@@ -19,6 +19,7 @@ import { getEdgeFunctionName } from "../lib/env";
 import { getEdgeFunctionErrorMessage } from "../lib/edgeFunctions";
 import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
 import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
+import PendingPayments from "../components/PaymentRecovery";
 import { useNotification } from "../contexts/NotificationContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { EmptyState } from "../components/ui";
@@ -1829,6 +1830,7 @@ export default function HistoryScreen({ navigation }) {
                 <Text style={s.headerTitle}>Transaction History</Text>
               </View>
             </View>
+            <PendingPayments refreshing={refreshing} onComplete={onRefresh} />
             {/* NO COUNT TILES.
 
                 There used to be a header count and a three-tile summary strip

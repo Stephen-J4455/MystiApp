@@ -29,6 +29,7 @@ import {
 } from "../lib/superAgentRoster";
 import colors from "../components/theme";
 import { ThemedScreen } from "../components/ui";
+import PendingPayments, { PaymentRecoveryAction } from "../components/PaymentRecovery";
 
 /**
  * What the screen is showing.
@@ -634,6 +635,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                     </View>
                   ) : null}
 
+                  {scope === "mine" && <PendingPayments includeTopups={false} refreshing={loading} onComplete={loadTransactions} />}
                   {transactions.length === 0 ? (
                     <View style={styles.emptyContainer}>
                       <Ionicons name="receipt-outline" size={64} color={colors.border} />
@@ -700,6 +702,8 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                     </View>
                   </View>
                   <View style={styles.txBody}>
+                    {tx.source === "wallet_topup" && ["pending", "failed"].includes(tx.status) && tx.reference &&
+                      <PaymentRecoveryAction reference={tx.reference} kind="topup" onComplete={loadTransactions} />}
                     <View style={styles.txInfoRow}>
                       <Text style={styles.txInfoLabel}>Reference</Text>
                       <Text style={styles.txInfoValue} numberOfLines={1}>

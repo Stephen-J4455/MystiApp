@@ -250,7 +250,7 @@ export default function WalletTopUpScreen({ navigation }) {
           console.error("Verify-wallet-topup error:", error);
           showError(
             "Verification Failed",
-            "Please contact support if amount was debited",
+            "Open Transaction History to verify and confirm this top-up.",
           );
           return;
         }

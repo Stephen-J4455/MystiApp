@@ -27,6 +27,7 @@
     "deploy:prod:bash": "bash supabase/scripts/deploy.sh production -IUnderstandThisDeploysToProduction",
     "functions:deploy:test": "node supabase/scripts/deploy.mjs -Env test -SkipMigrations",
     "functions:deploy:prod": "node supabase/scripts/deploy.mjs -Env production -SkipMigrations -IUnderstandThisDeploysToProduction",
+    "release:platform:prod": "node supabase/scripts/release-platform.mjs",
     "db:push:test": "node supabase/scripts/deploy.mjs -Env test -SkipFunctions",
     "db:push:prod": "node supabase/scripts/deploy.mjs -Env production -SkipFunctions",
     "secrets:set:test": "node supabase/scripts/set-secrets.mjs -Env test",

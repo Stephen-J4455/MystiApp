@@ -148,6 +148,7 @@ export default function DataScreen({ navigation, route }) {
   const [activeFamily, setActiveFamily] = useState(null);
   const [loading, setLoading] = useState(true);
   const [paystackModalVisible, setPaystackModalVisible] = useState(false);
+  const [nativeCheckoutReference, setNativeCheckoutReference] = useState(null);
   const [directPaystackRequested, setDirectPaystackRequested] = useState(false);
   const [recipientModalVisible, setRecipientModalVisible] = useState(false);
   // Super agents buy straight from their own wallet: no Paystack, no
@@ -399,8 +400,8 @@ export default function DataScreen({ navigation, route }) {
 
           showError(
             "Payment Verification Failed",
-            serverPayload?.error ||
-              "Please contact support if payment was deducted",
+            [serverPayload?.error, "Open Transaction History to verify and confirm this payment."]
+              .filter(Boolean).join(" "),
           );
           return;
         }
@@ -521,7 +522,7 @@ export default function DataScreen({ navigation, route }) {
         console.error("Payment verification error:", error);
         showError(
           "Payment Verification Failed",
-          "Please contact support if payment was deducted",
+          "Open Transaction History to verify and confirm this payment.",
         );
       }
     },
@@ -613,6 +614,31 @@ export default function DataScreen({ navigation, route }) {
         tier_price: payableAmount,
         transaction_fee: paymentBreakdown?.transactionFee || 0,
       },
+      beforeOpen: async (reference) => {
+        const { data, error } = await supabase.functions.invoke(getEdgeFunctionName("verify-payment"), {
+          body: {
+            action: "register",
+            reference,
+            offer_id: selectedBundle.id,
+            provider_package_id: selectedBundle.package_id || null,
+            provider_name: selectedBundle.provider || "jehuca",
+            package_name: selectedBundle.name,
+            package_type: selectedBundle.type || null,
+            package_size: selectedBundle.dataSize || null,
+            provider_type: selectedBundle.type || null,
+            provider_size: Number(String(selectedBundle.dataSize || "").match(/[\d.]+/)?.[0] || 0),
+            amount: payableAmount,
+            network,
+            recipient_phone: !isAgent && purchaseType === "self"
+              ? userPhone : recipientPhone.trim().replace(/\s+/g, ""),
+            super_agent_id: superAgentId,
+            base_price: paymentBreakdown?.baseAmount || 0,
+            tier_extra: paymentBreakdown?.agentMarkup || 0,
+            transaction_fee: paymentBreakdown?.transactionFee || 0,
+          },
+        });
+        if (error || !data?.success) throw error || new Error("Could not save checkout");
+      },
       onSuccess: handlePaymentSuccess,
       onClose: handlePaymentClose,
     };
@@ -628,11 +654,31 @@ export default function DataScreen({ navigation, route }) {
     paystackPublicKey,
     handlePaymentSuccess,
     handlePaymentClose,
+    isAgent,
     getAgentPaymentBreakdown,
   ]);
 
   const { initializePayment, isLoaded, isLoading } =
     usePaystackPayment(paystackConfig);
+
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    if (!paystackModalVisible) {
+      setNativeCheckoutReference(null);
+      return;
+    }
+    if (!paystackConfig?.publicKey || nativeCheckoutReference) return;
+    let active = true;
+    const { reference, beforeOpen } = paystackConfig;
+    beforeOpen(reference).then(() => {
+      if (active) setNativeCheckoutReference(reference);
+    }).catch(() => {
+      if (!active) return;
+      setPaystackModalVisible(false);
+      showError("Payment unavailable", "We could not save this checkout. Try again.");
+    });
+    return () => { active = false; };
+  }, [paystackModalVisible, paystackConfig, nativeCheckoutReference, showError]);
 
   // Add loading state for Paystack initialization
   const [paystackLoading, setPaystackLoading] = useState(false);
@@ -2909,14 +2955,13 @@ export default function DataScreen({ navigation, route }) {
               </View>
             </View>
           ) : (
-            // Mobile implementation using WebView
-            <WebView
+            !nativeCheckoutReference ? <ActivityIndicator accessibilityLabel="Preparing payment" /> : <WebView
               source={{
                 html: generatePaystackHTML(
                   getAgentPaymentBreakdown()?.grossAmount ||
                     parseFloat(selectedBundle.price.replace("Ghc ", "")),
                   userEmail,
-                  `ref_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
+                  nativeCheckoutReference,
                   resolvedSubaccountCode,
                   getAgentPaymentBreakdown()?.mainAccountAmount
                     ? Math.floor(
@@ -3012,7 +3057,7 @@ export default function DataScreen({ navigation, route }) {
                       });
                       showError(
                         "Payment Verification Failed",
-                        "Please contact support if payment was deducted",
+                        "Open Transaction History to verify and confirm this payment.",
                       );
                       return;
                     }
@@ -3128,7 +3173,7 @@ export default function DataScreen({ navigation, route }) {
                     console.error("Payment verification error:", error);
                     showError(
                       "Payment Verification Failed",
-                      "Please contact support if payment was deducted",
+                      "Open Transaction History to verify and confirm this payment.",
                     );
                   }
                 } else if (message.type === "cancel") {

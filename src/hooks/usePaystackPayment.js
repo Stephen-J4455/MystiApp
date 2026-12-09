@@ -95,12 +95,16 @@ export const usePaystackPayment = (config) => {
     }
 
     const paystack = await loadPaystack();
+    const reference = config.beforeOpen
+      ? `ref_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
+      : config.reference;
+    await config.beforeOpen?.(reference);
     const setupOptions = {
       key: config.publicKey,
       email: config.email,
       amount: Number(config.amount),
       currency: config.currency || "GHS",
-      ref: config.reference,
+      ref: reference,
       metadata: config.metadata || {},
       callback: (response) => config.onSuccess?.(response),
       onClose: () => config.onClose?.(),

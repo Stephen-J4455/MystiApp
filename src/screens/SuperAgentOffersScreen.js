@@ -45,7 +45,7 @@ export default function OffersPanel({
   onRefresh,
   setMutating,
 }) {
-  const [tierSelections, setTierSelections] = useState({});
+  const [selectedTier, setSelectedTier] = useState("");
   const [drafts, setDrafts] = useState({});
   const [changingCard, setChangingCard] = useState(null);
   const changeInFlight = useRef(false);
@@ -59,6 +59,12 @@ export default function OffersPanel({
   const styles = useOfferStyles(c);
   const dockBottomPadding = useDockBottomPadding(16);
   const busy = refreshing || changingCard !== null;
+  const tierOptions = new Map([["", ""]]);
+  for (const name of [...tiers.map(({ name }) => name), ...cards.flatMap(({ offers }) => offers.map(tierOf))]) {
+    const key = normalizeName(name);
+    if (!tierOptions.has(key)) tierOptions.set(key, name);
+  }
+  const tier = tierOptions.get(selectedTier) ?? "";
 
   const providerFilter = cards.some(({ pkg }) => providerOf(pkg) === selectedProvider)
     ? selectedProvider
@@ -180,16 +186,6 @@ export default function OffersPanel({
   );
 
   const renderCard = ({ item: card }) => {
-    const tierNames = [...new Set([
-      "",
-      ...tiers.map(({ name }) => name),
-      ...card.offers.map(tierOf),
-    ])];
-    const defaultTier = card.offers.find((offer) => !tierOf(offer))
-      ? ""
-      : tierOf(card.offers[0] || {});
-    const selected = tierSelections[card.key];
-    const tier = tierNames.includes(selected) ? selected : defaultTier;
     const offer = card.offers.find((row) => normalizeName(tierOf(row)) === normalizeName(tier));
     const draftKey = JSON.stringify([card.key, tier]);
     const savedPrice = offer?.uses_admin_base_price && card.base !== null ? card.base : offer?.price;
@@ -228,17 +224,6 @@ export default function OffersPanel({
             />
           ) : null}
         </View>
-
-        {renderOptions(
-          "Tier",
-          tierNames.map((name) => ({ key: name, label: name || "General" })),
-          tier,
-          (name) => {
-            setTierSelections((previous) => ({ ...previous, [card.key]: name }));
-            setConfirmDeleteId(null);
-          },
-          pending,
-        )}
 
         <View style={styles.priceFields}>
           <View style={styles.priceField}>
@@ -335,6 +320,12 @@ export default function OffersPanel({
                 {networks.length > 1 ? renderOptions("Network", [
                   ...all, ...networks.map((key) => ({ key, label: key })),
                 ], networkFilter, setSelectedNetwork) : null}
+                {renderOptions("Tier", [...tierOptions].map(([key, name]) => ({
+                  key, label: name || "General",
+                })), normalizeName(tier), (key) => {
+                  setSelectedTier(key);
+                  setConfirmDeleteId(null);
+                }, busy)}
                 {families.size > 1 ? renderOptions("Bundle", [
                   ...all,
                   ...[
