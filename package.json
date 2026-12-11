@@ -20,6 +20,8 @@
     "build:ios:development": "eas build --platform ios --profile development",
     "build:ios:preview": "eas build --platform ios --profile preview",
     "build:ios:production": "eas build --platform ios --profile production",
+    "update:preview": "cross-env APP_ENV=production EXPO_PUBLIC_APP_ENV=production eas update --channel preview --environment preview",
+    "update:production": "cross-env APP_ENV=production EXPO_PUBLIC_APP_ENV=production eas update --channel production --environment production",
     "deploy": "gh-pages -d dist",
     "deploy:test": "node supabase/scripts/deploy.mjs -Env test",
     "deploy:prod": "node supabase/scripts/deploy.mjs -Env production -IUnderstandThisDeploysToProduction",

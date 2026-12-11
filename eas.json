@@ -20,6 +20,8 @@
     },
     "preview": {
       "distribution": "internal",
+      "channel": "preview",
+      "environment": "preview",
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_APP_ENV": "production"
@@ -30,6 +32,8 @@
     },
     "production": {
       "autoIncrement": true,
+      "channel": "production",
+      "environment": "production",
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_APP_ENV": "production"

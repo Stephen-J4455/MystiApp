@@ -3,6 +3,10 @@
     "name": "Mystiwanebiz",
     "slug": "mystiwan-e-business",
     "version": "2.0.0",
+    "runtimeVersion": "2.0.0",
+    "updates": {
+      "url": "https://u.expo.dev/047febb0-856a-4690-8732-5655e264fab6"
+    },
     "orientation": "portrait",
     "icon": "./assets/christmas-icon.png",
     "userInterfaceStyle": "automatic",
