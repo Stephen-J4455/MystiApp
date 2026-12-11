@@ -37,6 +37,46 @@ function asDisplayed(payment: Payment) {
     ? "provider_review" : payment.status;
 }
 
+async function recoverAppPayment(reference: string, suffix: string) {
+  const topup = /^wt_[A-Za-z0-9._=-]{5,97}$/.test(reference);
+  if (!topup && !/^ref_[A-Za-z0-9._=-]{4,96}$/.test(reference)) return json("ignored");
+  const endpoint = topup ? "verify-wallet-topup" : "verify-payment";
+  const response = await fetch(`${readSecret("SUPABASE_URL")}/functions/v1/${endpoint}${suffix}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${readSecret("SUPABASE_SERVICE_ROLE_KEY")}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ reference, action: "recover" }),
+    signal: AbortSignal.timeout(48_000),
+  });
+  if (response.status === 404) return json("ignored");
+  const result = await response.json().catch(() => null);
+  return response.ok && result?.success === true
+    ? json("confirmed")
+    : json("payment_unavailable", 503);
+}
+
+async function withReceipt(response: Response, reference: string) {
+  const outcome = await response.json();
+  if (!["dispatching", "sent_to_provider", "provider_review", "test_paid"].includes(outcome.result)) {
+    return Response.json(outcome, { status: response.status, headers: response.headers });
+  }
+  const orderId = reference.slice(-36);
+  const [[order], [payment]] = await Promise.all([
+    database<{ id: string; bundle: string; network: string; phone: string; price_pesewas: number }[]>(
+      `mysti_store_orders?select=id,bundle,network,phone,price_pesewas&id=eq.${orderId}`,
+    ),
+    database<{ checkout_charge_pesewas: number }[]>(
+      `mysti_store_payments?select=checkout_charge_pesewas&reference=eq.${reference}`,
+    ),
+  ]);
+  return Response.json({
+    ...outcome,
+    ...(order && payment ? { order: { ...order, charge_pesewas: payment.checkout_charge_pesewas } } : {}),
+  }, { status: response.status, headers: response.headers });
+}
+
 async function dispatch(payment: Payment): Promise<string | null> {
   const pkg = payment.package;
   const bisdel = pkg.provider === "bisdel";
@@ -165,11 +205,18 @@ Deno.serve(async (request) => {
     const webhook = signature !== null;
     if (webhook && input?.event !== "charge.success") return json("ignored");
     const reference = webhook ? input?.data?.reference : input?.reference;
+    if (webhook && typeof reference === "string" && /^(wt_|ref_)/.test(reference)) {
+      return await recoverAppPayment(reference, isTest ? "-test" : "");
+    }
     if (typeof reference !== "string" || !referencePattern.test(reference) ||
         !reference.startsWith(`mysti-stf-${isTest ? "test" : "live"}-`)) {
       return webhook ? json("ignored") : json("invalid", 400);
     }
-    return await verify(reference, secret, isTest, webhook);
+    const response = await verify(reference, secret, isTest, webhook);
+    const authorizedReceipt = !webhook && typeof input.receipt === "string" &&
+      await signedWebhook(new TextEncoder().encode(`storefront-receipt:${reference}`).buffer, input.receipt, secret);
+    if (authorizedReceipt) return await withReceipt(response, reference);
+    return response;
   } catch (error) {
     console.error("Storefront payment confirmation failed:", error instanceof Error ? error.message : "Unknown error");
     return json("payment_unavailable", 503);

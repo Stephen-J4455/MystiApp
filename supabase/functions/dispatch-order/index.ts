@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 // ===========================================================================
 // IDENTITY HELPERS - INLINED, DUPLICATED ON PURPOSE
 // ===========================================================================
@@ -61,9 +61,9 @@ interface SupabaseClients {
   anonKey: string;
   serviceRoleKey: string;
   /** Client bound to the caller's token, used only for auth.getUser(). */
-  authClient: ReturnType<typeof createClient>;
+  authClient: SupabaseClient;
   /** Service-role client. Bypasses RLS - use for trusted reads/writes only. */
-  admin: ReturnType<typeof createClient>;
+  admin: SupabaseClient;
 }
 
 /**
@@ -637,14 +637,16 @@ Deno.serve((req) =>
       // themselves an admin and dispatched (or re-dispatched) anybody's order.
       const clients = getSupabaseClients(authHeader);
 
-      let identity: Identity;
+      const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+      const internal = Boolean(serviceKey) && authHeader === `Bearer ${serviceKey}`;
+      let identity: Identity | null = null;
       try {
-        identity = await resolveIdentity(clients);
+        if (!internal) identity = await resolveIdentity(clients);
       } catch {
         return respond({ error: "Unauthorized" }, 401);
       }
 
-      if (identity.profileMissing) {
+      if (identity?.profileMissing) {
         // Fail closed, but leave a trail: this is the signature of an account
         // created before the on_auth_user_created trigger existed.
         console.warn(
@@ -652,7 +654,7 @@ Deno.serve((req) =>
           identity.id,
         );
       }
-      ctx.identity = { id: identity.id, role: identity.role };
+      if (identity) ctx.identity = { id: identity.id, role: identity.role };
 
       const admin = clients.admin;
       const body = await req.json().catch(() => ({}));
@@ -684,12 +686,16 @@ Deno.serve((req) =>
         orderType === "agent"
           ? (order.agent_id as string | null)
           : (order.user_id as string | null);
-      if (!identityIsAdmin(identity) && orderOwnerId !== identity.id) {
+      if (identity && !identityIsAdmin(identity) && orderOwnerId !== identity.id) {
         return respond({ error: "This order belongs to another account" }, 403);
       }
 
       if (order.status === "cancelled") {
         return respond({ error: "This order was cancelled" }, 409);
+      }
+      if (order.status === "held") return respond({ deferred: true, reason: "order_held" }, 202);
+      if (order.provider_deferred_reason === "provider_submission_started") {
+        return respond({ deferred: true, reason: "provider_submission_started" }, 202);
       }
 
       const providerName = String(order.provider_name || "jehuca").toLowerCase();
@@ -699,14 +705,14 @@ Deno.serve((req) =>
       if (providerName !== "jehuca" && providerName !== "bisdel") {
         return respond({ error: "Order has an unsupported data provider" }, 500);
       }
-      if (providerName === "bisdel" && !order.jehuca_order_id &&
+      if (!order.jehuca_order_id &&
         ["provider_response_missing_order_id", "provider_outcome_unknown"]
           .includes(order.provider_deferred_reason)) {
         return respond({
           success: true,
           already_dispatched: true,
           needs_reconciliation: true,
-          error: "Bisdel did not return a trackable result. Reconcile the order before retrying.",
+          error: "The provider did not return a trackable result. Reconcile the order before retrying.",
         });
       }
       const apiKey = providerName === "bisdel"
@@ -795,12 +801,22 @@ Deno.serve((req) =>
         cost = Number(order.amount || 0);
       }
 
+      const claim = admin.from(table)
+        .update({ provider_deferred_reason: "provider_submission_started", provider_deferred_at: new Date().toISOString() })
+        .eq("id", order.id).eq("status", order.status).is("jehuca_order_id", null);
+      const { data: claimed, error: claimError } = await (order.provider_deferred_reason == null
+        ? claim.is("provider_deferred_reason", null)
+        : claim.eq("provider_deferred_reason", order.provider_deferred_reason)).select("id").maybeSingle();
+      if (claimError) throw claimError;
+      if (!claimed) return respond({ deferred: true, reason: "order_changed" }, 202);
+
       if (providerName === "jehuca") {
         const balanceResponse = await fetch(JEHUCA_BALANCE_URL, {
           method: "GET",
           headers: providerHeaders,
-        });
-        const balancePayload = await balanceResponse.json().catch(() => null);
+          signal: AbortSignal.timeout(8_000),
+        }).catch(() => null);
+        const balancePayload = await balanceResponse?.json().catch(() => null);
         const availableBalance = extractBalance(balancePayload);
 
         if (!Number.isFinite(availableBalance)) {
@@ -877,6 +893,7 @@ Deno.serve((req) =>
             )
           : await fetch(JEHUCA_ORDERS_URL, {
             method: "POST",
+            signal: AbortSignal.timeout(15_000),
             headers: {
               ...providerHeaders,
               "Content-Type": "application/json",
@@ -894,9 +911,7 @@ Deno.serve((req) =>
             }),
           });
       } catch (error) {
-        if (providerName !== "bisdel") throw error;
-
-        console.error("[Dispatch] Bisdel order request failed:", {
+        console.error("[Dispatch] Provider order request failed:", {
           order_id: order.id,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -916,7 +931,7 @@ Deno.serve((req) =>
             deferred: true,
             reason: "provider_outcome_unknown",
             needs_reconciliation: true,
-            error: "Bisdel did not confirm the outcome. Reconcile the order before retrying.",
+            error: "The provider did not confirm the outcome. Reconcile the order before retrying.",
           },
           202,
         );
@@ -931,8 +946,8 @@ Deno.serve((req) =>
       if (!accepted) {
         const reason = providerName === "bisdel" && providerData?.code === "LOW_FLOAT_PAUSED"
           ? "insufficient_api_balance"
-          : providerName === "bisdel" &&
-              (providerResponse.status >= 500 || (providerResponse.ok && providerData?.status !== "error"))
+          : providerResponse.status >= 500 || (providerResponse.ok &&
+              providerData?.status !== (providerName === "bisdel" ? "error" : false))
             ? "provider_outcome_unknown"
             : "provider_rejected";
         await admin
@@ -1062,7 +1077,7 @@ Deno.serve((req) =>
                   ? null
                   : String(providerOrderId),
                 provider_deferred_at: null,
-                provider_deferred_reason: providerName === "bisdel" && !jehucaOrderId
+                provider_deferred_reason: !jehucaOrderId
                   ? "provider_response_missing_order_id"
                   : null,
                 provider_dispatch_attempts:

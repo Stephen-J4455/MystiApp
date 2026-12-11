@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../contexts/ThemeContext";
 import { useNotification } from "../contexts/NotificationContext";
@@ -11,7 +11,6 @@ const PAGE_SIZE = 25;
 export function PaymentRecoveryAction({ reference, kind, onComplete }) {
   const { c } = useTheme();
   const { showError, showSuccess } = useNotification();
-  const [found, setFound] = useState(false);
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
   const working = useRef(false);
@@ -22,22 +21,20 @@ export function PaymentRecoveryAction({ reference, kind, onComplete }) {
     try {
       const { data, error } = await supabase.functions.invoke(
         getEdgeFunctionName(kind === "topup" ? "verify-wallet-topup" : "verify-payment"),
-        { body: { reference, action: found ? "confirm" : "check" } },
+        { body: { reference, action: "recover" } },
       );
       if (error) {
         const details = await error.context?.clone().json().catch(() => null);
         throw new Error(details?.error || "Please try again.");
       }
-      if (data?.already_processed || (found && data?.success)) {
+      if (data?.success) {
         setComplete(true);
         const message = kind === "topup" ? "The wallet has been credited."
           : data.held || data.order?.status === "held"
             ? "Your order is on hold until the Super Agent wallet is funded."
-            : "Your order is ready for processing.";
+            : "Your payment was recorded. Check order history for delivery status.";
         showSuccess("Payment confirmed", message);
         onComplete?.();
-      } else if (data?.found) {
-        setFound(true);
       } else {
         showError("Payment not found yet", "If you were charged, check again shortly.");
       }
@@ -56,7 +53,7 @@ export function PaymentRecoveryAction({ reference, kind, onComplete }) {
       style={{ alignSelf: "flex-start", justifyContent: "center", minHeight: 44 }}>
       {busy ? <ActivityIndicator color={c.primary} /> :
         <Text style={{ color: c.primary, fontWeight: "700" }}>
-          {found ? "Payment Found, Confirm Payment" : "Verify Payment"}
+          Verify Payment
         </Text>}
     </Pressable>
   </View>;
@@ -68,6 +65,11 @@ export default function PendingPayments({ refreshing, onComplete, includeTopups 
   const [records, setRecords] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [showReference, setShowReference] = useState(false);
+  const [enteredReference, setEnteredReference] = useState("");
+  const reference = enteredReference.trim();
+  const entryKind = /^ref_[A-Za-z0-9._=-]{4,96}$/.test(reference) ? "order"
+    : includeTopups && /^wt_[A-Za-z0-9._=-]{5,97}$/.test(reference) ? "topup" : null;
   useFocusEffect(useCallback(() => {
     let active = true;
     const load = async () => {
@@ -93,6 +95,21 @@ export default function PendingPayments({ refreshing, onComplete, includeTopups 
   }, [includeTopups, limit, refreshing]));
 
   return <>
+    {includeTopups && <View style={{ gap: 8, marginBottom: 8 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReference }}
+        onPress={() => setShowReference((open) => !open)} style={{ minHeight: 44, justifyContent: "center" }}>
+        <Text style={{ color: c.primary, fontWeight: "700" }}>Verify by payment reference</Text>
+      </Pressable>
+      {showReference && <>
+        <TextInput accessibilityLabel="Paystack payment reference" placeholder="Paystack payment reference"
+          placeholderTextColor={c.textMuted} autoCapitalize="none" autoCorrect={false} maxLength={110}
+          value={enteredReference} onChangeText={setEnteredReference}
+          style={{ color: c.textPrimary, borderColor: c.hairline, borderWidth: 1, borderRadius: 10, minHeight: 44, paddingHorizontal: 12 }} />
+        {entryKind
+          ? <PaymentRecoveryAction key={reference} reference={reference} kind={entryKind} onComplete={onComplete} />
+          : <Text style={{ color: c.textMuted }}>Enter the reference from your Paystack receipt.</Text>}
+      </>}
+    </View>}
     {failed && <Text style={{ color: c.textMuted }}>Some payments could not be loaded. Pull to refresh.</Text>}
     {records.map((row) => <View key={row.kind + row.reference} style={{
       padding: 12, marginBottom: 8, borderWidth: 1, borderColor: c.hairline,

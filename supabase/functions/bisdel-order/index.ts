@@ -27,24 +27,23 @@ Deno.serve(async (req) => {
 
     const authorization = req.headers.get("Authorization");
     if (!authorization) return respond({ error: "Unauthorized" }, 401);
+    const internal = authorization === `Bearer ${serviceRoleKey}`;
 
     const authClient = createClient(supabaseUrl, anonKey, {
       global: { headers: { Authorization: authorization } },
     });
-    const {
-      data: { user },
-      error: authError,
-    } = await authClient.auth.getUser();
-    if (authError || !user) return respond({ error: "Unauthorized" }, 401);
-
     const admin = createClient(supabaseUrl, serviceRoleKey);
-    const { data: profile, error: profileError } = await admin
-      .from("user_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-    if (profileError) throw profileError;
-    const isAdmin = String(profile?.role || "").trim().toLowerCase() === "admin";
+    let userId: string | undefined;
+    let isAdmin = false;
+    if (!internal) {
+      const { data: { user }, error: authError } = await authClient.auth.getUser();
+      if (authError || !user) return respond({ error: "Unauthorized" }, 401);
+      userId = user.id;
+      const { data: profile, error: profileError } = await admin.from("user_profiles")
+        .select("role").eq("id", userId).maybeSingle();
+      if (profileError) throw profileError;
+      isAdmin = String(profile?.role || "").trim().toLowerCase() === "admin";
+    }
 
     const body = await req.json().catch(() => ({}));
     const orderId = Number(body?.order_id);
@@ -66,7 +65,7 @@ Deno.serve(async (req) => {
     if (!order) return respond({ error: "Order not found" }, 404);
 
     const ownerId = orderType === "agent" ? order.agent_id : order.user_id;
-    if (!isAdmin && ownerId !== user.id) {
+    if (!internal && !isAdmin && ownerId !== userId) {
       return respond({ error: "This order belongs to another account" }, 403);
     }
     if (String(order.provider_name || "").toLowerCase() !== "bisdel") {
@@ -74,6 +73,10 @@ Deno.serve(async (req) => {
     }
     if (order.status === "cancelled") {
       return respond({ error: "This order was cancelled" }, 409);
+    }
+    if (order.status === "held") return respond({ deferred: true, reason: "order_held" }, 202);
+    if (order.provider_deferred_reason === "provider_submission_started") {
+      return respond({ deferred: true, reason: "provider_submission_started" }, 202);
     }
     if (
       !order.jehuca_order_id &&
@@ -215,12 +218,22 @@ Deno.serve(async (req) => {
       return respond({ error: "Bisdel API credentials are not configured" }, 500);
     }
 
+    const claim = admin.from(table)
+      .update({ provider_deferred_reason: "provider_submission_started", provider_deferred_at: new Date().toISOString() })
+      .eq("id", order.id).eq("status", order.status).is("jehuca_order_id", null);
+    const { data: claimed, error: claimError } = await (order.provider_deferred_reason == null
+      ? claim.is("provider_deferred_reason", null)
+      : claim.eq("provider_deferred_reason", order.provider_deferred_reason)).select("id").maybeSingle();
+    if (claimError) throw claimError;
+    if (!claimed) return respond({ deferred: true, reason: "order_changed" }, 202);
+
     let providerResponse: Response;
     try {
       providerResponse = await fetch(
         "https://telcogh.com/api/v1/data",
         {
           method: "POST",
+          signal: AbortSignal.timeout(15_000),
           headers: {
             Authorization: `Bearer ${apiKey}`,
             Accept: "application/json",

@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2";
 
 // ---- PAYSTACK KEY RESOLUTION - INLINED, DUPLICATED ON PURPOSE ----------
 // Supabase edge function secrets are PROJECT-WIDE, so `verify-wallet-topup` and
@@ -96,9 +96,9 @@ interface SupabaseClients {
   anonKey: string;
   serviceRoleKey: string;
   /** Client bound to the caller's token, used only for auth.getUser(). */
-  authClient: ReturnType<typeof createClient>;
+  authClient: SupabaseClient;
   /** Service-role client. Bypasses RLS - use for trusted reads/writes only. */
-  admin: ReturnType<typeof createClient>;
+  admin: SupabaseClient;
 }
 
 /**
@@ -182,16 +182,7 @@ const getSupabaseClients = (authorizationHeader: string): SupabaseClients => {
  * a 401. A missing profile row is NOT an error; it resolves to `sub_agent` and
  * sets `profileMissing` so the caller can log the drift.
  */
-const resolveIdentity = async (clients: SupabaseClients): Promise<Identity> => {
-  const {
-    data: { user },
-    error,
-  } = await clients.authClient.auth.getUser();
-
-  if (error || !user) {
-    throw new Error(error?.message || "Not authenticated");
-  }
-
+const resolveIdentity = async (clients: SupabaseClients, user: User): Promise<Identity> => {
   const email = user.email ?? null;
 
   // Authoritative read. Uses the service-role client so the caller's own RLS
@@ -284,6 +275,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
+  if (req.method !== "POST") return new Response(null, { status: 405 });
 
   try {
     // Initialize Supabase clients
@@ -315,11 +307,34 @@ Deno.serve(async (req) => {
     // Client for admin operations (bypasses RLS)
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
-    // Get the current user
+    const request = await req.json();
+    const internal = authHeader === `Bearer ${supabaseServiceRoleKey}` &&
+      supabaseServiceRoleKey !== supabaseAnonKey;
+    const staffRecovery = request.for_customer === true;
+    const caller = internal ? null : await supabaseAuth.auth.getUser();
+    if (staffRecovery && !internal) {
+      if (caller?.error || !caller?.data.user) return new Response(null, { status: 401 });
+      const { data: profile, error } = await supabaseAdmin.from("user_profiles")
+        .select("role").eq("id", caller.data.user.id).maybeSingle();
+      if (error) throw error;
+      if (normalizeRole(profile?.role) !== "admin") return new Response(null, { status: 403 });
+    }
+    let payerId: string | undefined;
+    if (internal || staffRecovery) {
+      if (request.action !== "recover" || typeof request.reference !== "string" ||
+          !/^wt_[A-Za-z0-9._=-]{5,97}$/.test(request.reference) || request.wallet_order) {
+        return new Response(null, { status: 400 });
+      }
+      const { data, error } = await supabaseAdmin.from("wallet_topups").select("agent_id")
+        .eq("reference", request.reference).maybeSingle();
+      if (error) throw error;
+      if (!data) return new Response(null, { status: 404 });
+      payerId = data.agent_id;
+    }
     const {
       data: { user },
       error: authError,
-    } = await supabaseAuth.auth.getUser();
+    } = payerId ? await supabaseAdmin.auth.admin.getUserById(payerId) : caller!;
 
     console.log("User authentication result:", {
       userId: user?.id,
@@ -348,7 +363,7 @@ Deno.serve(async (req) => {
       serviceRoleKey: supabaseServiceRoleKey,
       authClient: supabaseAuth,
       admin: supabaseAdmin,
-    });
+    }, user);
     if (identity.profileMissing) {
       console.warn(
         "[verify-wallet-topup] No user_profiles row; defaulted to sub_agent:",
@@ -356,12 +371,12 @@ Deno.serve(async (req) => {
       );
     }
 
-    const { reference, action = "purchase" } = await req.json();
+    const { reference, action = "purchase" } = request;
     const reply = (body: Record<string, unknown>, status = 200) => new Response(JSON.stringify(body), {
       status, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
     if (typeof reference !== "string" || !/^wt_[A-Za-z0-9._=-]{5,97}$/.test(reference) ||
-        !["purchase", "check", "confirm"].includes(action)) {
+        !["purchase", "check", "confirm", "recover"].includes(action)) {
       return reply({ error: "Invalid payment request" }, 400);
     }
 
@@ -462,6 +477,7 @@ Deno.serve(async (req) => {
     const verifyResponse = stored?.proof ? null : await fetch(
       `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
         headers: { Authorization: `Bearer ${paystackSecret}` },
+        signal: AbortSignal.timeout(10_000),
       },
     );
     const verifyData = stored?.proof ?? await verifyResponse?.json();
@@ -469,7 +485,8 @@ Deno.serve(async (req) => {
         verifyData.data?.status !== "success" || verifyData.data.reference !== reference ||
         verifyData.data.currency !== "GHS" || !user.email ||
         verifyData.data.customer?.email?.toLowerCase() !== user.email.toLowerCase()) {
-      return action === "check" ? reply({ found: false }) : reply({ error: "Payment verification failed" }, 400);
+      return action === "check" || action === "recover"
+        ? reply({ found: false }) : reply({ error: "Payment verification failed" }, 400);
     }
 
     // =========================================================================
@@ -706,7 +723,7 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         error: "Internal server error",
-        details: error.message,
+        details: error instanceof Error ? error.message : undefined,
       }),
       {
         status: 500,

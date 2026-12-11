@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient, type User } from "npm:@supabase/supabase-js@2";
 
 // ---- PAYSTACK KEY RESOLUTION - INLINED, DUPLICATED ON PURPOSE ----------
 // Supabase edge function secrets are PROJECT-WIDE, so `verify-payment` and
@@ -95,9 +95,9 @@ interface SupabaseClients {
   anonKey: string;
   serviceRoleKey: string;
   /** Client bound to the caller's token, used only for auth.getUser(). */
-  authClient: ReturnType<typeof createClient>;
+  authClient: SupabaseClient;
   /** Service-role client. Bypasses RLS - use for trusted reads/writes only. */
-  admin: ReturnType<typeof createClient>;
+  admin: SupabaseClient;
 }
 
 /**
@@ -181,16 +181,7 @@ const getSupabaseClients = (authorizationHeader: string): SupabaseClients => {
  * a 401. A missing profile row is NOT an error; it resolves to `sub_agent` and
  * sets `profileMissing` so the caller can log the drift.
  */
-const resolveIdentity = async (clients: SupabaseClients): Promise<Identity> => {
-  const {
-    data: { user },
-    error,
-  } = await clients.authClient.auth.getUser();
-
-  if (error || !user) {
-    throw new Error(error?.message || "Not authenticated");
-  }
-
+const resolveIdentity = async (clients: SupabaseClients, user: User): Promise<Identity> => {
   const email = user.email ?? null;
 
   // Authoritative read. Uses the service-role client so the caller's own RLS
@@ -357,7 +348,7 @@ const fetchProviderPrice = async (
  * still created and dispatch-order's own guard handles the missing cost.
  */
 const resolveOrderApiCost = async (
-  client: ReturnType<typeof createClient>,
+  client: SupabaseClient,
   {
     audience,
     network,
@@ -450,7 +441,7 @@ const resolveOrderApiCost = async (
      * than getting a silent zero.
      */
     const resolveAdminBasePrice = async (
-      client: ReturnType<typeof createClient>,
+      client: SupabaseClient,
       {
         audience,
         network,
@@ -532,6 +523,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
+  if (req.method !== "POST") return new Response(null, { status: 405 });
 
   try {
     // Initialize Supabase clients
@@ -563,11 +555,34 @@ Deno.serve(async (req) => {
     // Client for admin operations (bypasses RLS)
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
-    // Get the current user
+    const request = await req.json();
+    const internal = authHeader === `Bearer ${supabaseServiceRoleKey}` &&
+      supabaseServiceRoleKey !== supabaseAnonKey;
+    const staffRecovery = request.for_customer === true;
+    const caller = internal ? null : await supabaseAuth.auth.getUser();
+    if (staffRecovery && !internal) {
+      if (caller?.error || !caller?.data.user) return new Response(null, { status: 401 });
+      const { data: profile, error } = await supabaseAdmin.from("user_profiles")
+        .select("role").eq("id", caller.data.user.id).maybeSingle();
+      if (error) throw error;
+      if (normalizeRole(profile?.role) !== "admin") return new Response(null, { status: 403 });
+    }
+    let payerId: string | undefined;
+    if (internal || staffRecovery) {
+      if (request.action !== "recover" || typeof request.reference !== "string" ||
+          !/^ref_[A-Za-z0-9._=-]{4,96}$/.test(request.reference) || request.wallet_order) {
+        return new Response(null, { status: 400 });
+      }
+      const { data, error } = await supabaseAdmin.from("mysti_payment_recovery").select("user_id")
+        .eq("reference", request.reference).eq("kind", "order").eq("is_test", resolvePaystackKeys(req).isTest).maybeSingle();
+      if (error) throw error;
+      if (!data) return new Response(null, { status: 404 });
+      payerId = data.user_id;
+    }
     const {
       data: { user },
       error: authError,
-    } = await supabaseAuth.auth.getUser();
+    } = payerId ? await supabaseAdmin.auth.admin.getUserById(payerId) : caller!;
 
     console.log("User authentication result:", {
       userId: user?.id,
@@ -602,20 +617,43 @@ Deno.serve(async (req) => {
       serviceRoleKey: supabaseServiceRoleKey,
       authClient: supabaseAuth,
       admin: supabaseAdmin,
-    });
+    }, user);
 
     const reply = (body: Record<string, unknown>, status = 200) => new Response(JSON.stringify(body), {
       status, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
     if (identity.profileMissing) return reply({ error: "Account profile required" }, 403);
 
-    const request = await req.json();
     const action = request.action ?? "purchase";
     const isTest = resolvePaystackKeys(req).isTest;
+    const recoverOrder = async (order: { id: number; status: string; jehuca_order_id?: string }, agent: boolean) => {
+      if (!["recover", "confirm"].includes(action) || isTest ||
+          order.jehuca_order_id || !["pending", "processing"].includes(order.status)) return true;
+
+      const { data: transaction, error } = await supabaseAdmin.from("payment_transactions")
+        .select("provider_name,status").eq("payment_reference", request.reference)
+        .eq("user_id", user.id).maybeSingle();
+      if (error) throw error;
+      if (!transaction) return false;
+      if (transaction.status !== "success") return true;
+
+      const endpoint = transaction.provider_name === "bisdel" ? "bisdel-order" : "dispatch-order";
+      const response = await fetch(
+        `${supabaseUrl}/functions/v1/${endpoint}${isTest ? "-test" : ""}`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${supabaseServiceRoleKey}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ order_id: order.id, order_type: agent ? "agent" : "regular" }),
+          signal: AbortSignal.timeout(25_000),
+        },
+      );
+      if (!response.ok) console.error("Recovered order dispatch failed", order.id, response.status);
+      return response.status < 500;
+    };
     const recovery = supabaseAdmin.from("mysti_payment_recovery");
     let payment;
     if (!request.wallet_order) {
-      if (!["register", "purchase", "check", "confirm"].includes(action) ||
+      if (!["register", "purchase", "check", "confirm", "recover"].includes(action) ||
           typeof request.reference !== "string" || !/^ref_[A-Za-z0-9._=-]{4,96}$/.test(request.reference)) {
         return reply({ error: "Invalid payment request" }, 400);
       }
@@ -700,6 +738,7 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       if (existing) {
+        if (!await recoverOrder(existing, false)) return reply({ error: "Order confirmation is still pending. Try again shortly." }, 503);
         return new Response(
           JSON.stringify({
             success: true,
@@ -720,12 +759,14 @@ Deno.serve(async (req) => {
         .maybeSingle();
 
       if (existingAgent) {
+        if (!await recoverOrder(existingAgent, true)) return reply({ error: "Order confirmation is still pending. Try again shortly." }, 503);
         return new Response(
           JSON.stringify({
             success: true,
             duplicate: true,
             already_processed: true,
             is_agent_order: true,
+            held: existingAgent.status === "held",
             order: existingAgent,
           }),
           { headers: { ...corsHeaders, "Content-Type": "application/json" } },
@@ -1489,6 +1530,7 @@ Deno.serve(async (req) => {
       `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
       {
         method: "GET",
+        signal: AbortSignal.timeout(10_000),
         headers: {
           Authorization: `Bearer ${paystackSecret}`,
           "Content-Type": "application/json",
@@ -1506,7 +1548,7 @@ Deno.serve(async (req) => {
       verifyData.data.currency !== "GHS" ||
       !user.email || verifyData.data.customer?.email?.toLowerCase() !== user.email.toLowerCase()
     ) {
-      if (action === "check") return reply({ found: false });
+      if (action === "check" || action === "recover") return reply({ found: false });
       console.error("Order payment verification did not match", { reference });
       return new Response(
         JSON.stringify({
@@ -1979,7 +2021,7 @@ Deno.serve(async (req) => {
         // 'processing', not 'pending'. Same reasoning as the customer path: the
         // payment is verified before this insert, and `dispatch-order`
         // downgrades to 'pending' on a genuine provider deferral.
-        status: action === "confirm" ? "pending" : "processing",
+        status: ["confirm", "recover"].includes(action) ? "pending" : "processing",
         transaction_status: verifyData.data.status,
         // Persisted so the replay guard above can find this order, and so the
         // partial unique index from migration 20260926_008 can reject a
@@ -2037,7 +2079,7 @@ Deno.serve(async (req) => {
         // row is written, so the order is live. `dispatch-order` downgrades it
         // to 'pending' if the provider is unfunded or rejects it, which is what
         // keeps "waiting on the provider" distinguishable from "in flight".
-        status: action === "confirm" ? "pending" : "processing",
+        status: ["confirm", "recover"].includes(action) ? "pending" : "processing",
         payment_reference: reference,
         is_self: isSelfPurchase,
         data_amount: orderTitle,
@@ -2240,6 +2282,10 @@ Deno.serve(async (req) => {
       );
     }
 
+    if ((!isSubAgentOrder || walletDebit?.success) && !await recoverOrder(order, isAgentOrder)) {
+      return reply({ error: "Payment recorded. Order dispatch is temporarily unavailable." }, 503);
+    }
+
     // Send notification to the user
     try {
       console.log("Sending push notification to user...");
@@ -2308,7 +2354,7 @@ Deno.serve(async (req) => {
     return new Response(
       JSON.stringify({
         error: "Internal server error",
-        details: error.message,
+        details: error instanceof Error ? error.message : undefined,
       }),
       {
         status: 500,

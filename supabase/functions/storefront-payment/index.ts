@@ -156,15 +156,21 @@ Deno.serve(async (request) => {
       return json("redirect", 200, payment.authorization_url);
     }
 
-    const callback = isTest
+    const callbackUrl = isTest
       ? readSecret("STOREFRONT_TEST_CALLBACK_URL") || "https://mystistorefront.vercel.app/payment/storefront"
       : "https://mystistorefront.vercel.app/payment/storefront";
+    const callback = new URL(callbackUrl);
+    const receiptKey = await crypto.subtle.importKey(
+      "raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-512" }, false, ["sign"],
+    );
+    const receipt = await crypto.subtle.sign("HMAC", receiptKey, new TextEncoder().encode(`storefront-receipt:${reference}`));
+    callback.searchParams.set("receipt", Array.from(new Uint8Array(receipt), (byte) => byte.toString(16).padStart(2, "0")).join(""));
     const response = await fetch("https://api.paystack.co/transaction/initialize", {
       method: "POST",
       headers: { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(10_000),
       body: JSON.stringify({
-        email, amount: payment.amount + payment.checkout_charge_pesewas, currency: "GHS", reference, callback_url: callback,
+        email, amount: payment.amount + payment.checkout_charge_pesewas, currency: "GHS", reference, callback_url: callback.toString(),
       }),
     });
     const paystack = await response.json();
