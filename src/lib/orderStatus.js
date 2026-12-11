@@ -76,17 +76,15 @@ export const resolveOrderStatus = (order, { rules = {}, audience = "customer" } 
   const reported = isRealStatus(provider) ? provider.trim() : null;
   if (["held", "refunded", "expired"].includes(internal?.toLowerCase())) return internal;
   if (source === "provider") return reported ?? internal;
-  if (source === "internal") return internal;
-  return internal ?? reported;
+  return internal;
 };
 
 export function resolveStorefrontOrderStatus(order, rules = {}) {
   const source = rules[`storefront:${order.provider_name}`];
-  if (["awaiting_payment", "test_paid"].includes(order.status)) return order.status;
+  if (order.status === "test_paid") return order.status;
   const reported = order.status === "sent_to_provider" && isRealStatus(order.provider_status);
   if (source === "provider" && reported) return order.provider_status;
   if (isRealStatus(order.admin_status)) return order.admin_status;
-  if (source !== "internal" && reported) return order.provider_status;
   if (order.status === "dispatching" &&
     Date.now() - Date.parse(order.payment_updated_at) > 120_000) {
     return "provider_review";
