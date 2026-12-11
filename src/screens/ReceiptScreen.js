@@ -8,6 +8,7 @@ import {
   StatusBar,
   Platform,
   ActivityIndicator,
+  DeviceEventEmitter,
 } from "react-native";
 import {
   SafeAreaView,
@@ -22,6 +23,8 @@ import { splitReceiptNumber } from "../lib/receiptNumber";
 import { formatOrderStatusLabel, resolveOrderStatus } from "../lib/orderStatus";
 import { refreshStorefrontOrderStatuses } from "../services/storefrontOrderStatus";
 import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
+import { PROVIDER_STATUS_SYNCED } from "../hooks/useProviderStatusSync";
+import { removeChannelSafe, uniqueTopic } from "../lib/realtime";
 import {
   canReorderHeldOrders,
   isHeldWindowElapsed,
@@ -124,6 +127,7 @@ export default function ReceiptScreen({ navigation, route }) {
   // to render, and the old code would have thrown on `transaction.orderType`.
   const transaction = route.params?.transaction || null;
   const [refreshedStorefrontOrder, setRefreshedStorefrontOrder] = useState(null);
+  const [updatedOrder, setUpdatedOrder] = useState(null);
   useEffect(() => {
     if (transaction?.orderType !== "storefront") return;
     let active = true;
@@ -134,7 +138,25 @@ export default function ReceiptScreen({ navigation, route }) {
         }
       })
       .catch((error) => console.warn("Unable to refresh storefront receipt status:", error));
-    return () => { active = false; };
+    const subscription = DeviceEventEmitter.addListener(PROVIDER_STATUS_SYNCED, ({ storefrontStatuses }) => {
+      if (storefrontStatuses?.[transaction.id]) {
+        setRefreshedStorefrontOrder({ transaction, status: storefrontStatuses[transaction.id] });
+      }
+    });
+    return () => {
+      active = false;
+      subscription.remove();
+    };
+  }, [transaction]);
+  useEffect(() => {
+    if (!transaction?.id || transaction.orderType === "storefront" || transaction.source === "wallet_topup") return;
+    const table = transaction.orderType === "agent" ? "agent_orders" : "orders";
+    const channel = supabase.channel(uniqueTopic("receipt_order_status"))
+      .on("postgres_changes", {
+        event: "UPDATE", schema: "public", table, filter: `id=eq.${transaction.id}`,
+      }, ({ new: row }) => setUpdatedOrder({ transaction, row }))
+      .subscribe();
+    return () => { removeChannelSafe(channel); };
   }, [transaction]);
   const { c, isDark, statusTone: tones } = useTheme();
   const { showSuccess, showError } = useNotification();
@@ -203,7 +225,7 @@ export default function ReceiptScreen({ navigation, route }) {
   const rawStatus = resolveOrderStatus(
     refreshedStorefrontOrder?.transaction === transaction && transaction
       ? { ...transaction, provider_status: refreshedStorefrontOrder.status }
-      : transaction,
+      : updatedOrder?.transaction === transaction ? { ...transaction, ...updatedOrder.row } : transaction,
     statusDisplay,
   );
   const isAgentOrder = transaction?.orderType === "agent";

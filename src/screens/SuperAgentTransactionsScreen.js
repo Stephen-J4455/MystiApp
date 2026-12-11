@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  DeviceEventEmitter,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +13,9 @@ import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
+import { resolveOrderStatus } from "../lib/orderStatus";
+import { useOrderStatusDisplay } from "../services/orderStatusDisplay";
+import { PROVIDER_STATUS_SYNCED } from "../hooks/useProviderStatusSync";
 import {
   isHeldWindowElapsed,
   isReorderableHeldOrder,
@@ -100,6 +104,7 @@ const ledgerReasonLabel = (reason) => {
 };
 
 export default function SuperAgentTransactionsScreen({ navigation }) {
+  const statusDisplay = useOrderStatusDisplay();
   const { showError, showSuccess } = useNotification();
   const { isSuperAgent } = useProfile();
   const [loading, setLoading] = useState(true);
@@ -402,6 +407,8 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
 
     useEffect(() => {
       loadTransactions();
+      const subscription = DeviceEventEmitter.addListener(PROVIDER_STATUS_SYNCED, loadTransactions);
+      return () => subscription.remove();
     }, [loadTransactions]);
 
   // Retries a held order. The window check, the invoke and the error unwrapping
@@ -586,6 +593,10 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                           ? isHeldWindowElapsed(tx, Date.now())
                           : false;
                         const reorderBusy = reorderingId === tx.id;
+                        const displayStatus = tx.source === "sub_agent_ledger" ? tx.status : resolveOrderStatus(tx, statusDisplay);
+                        const displayColor = ["completed", "delivered"].includes(displayStatus)
+                          ? colors.success
+                          : ["failed", "cancelled"].includes(displayStatus) ? colors.danger : tx.statusColor;
                         const typeLabel =
                           tx.source === "sub_agent_order"
                                                       ? "Sub-agent Order"
@@ -614,11 +625,11 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                     <View
                       style={[
                         styles.txStatus,
-                        { backgroundColor: tx.statusColor },
+                        { backgroundColor: displayColor },
                       ]}
                     >
                       <Text style={styles.txStatusText}>
-                        {String(tx.status || "unknown").toUpperCase()}
+                        {String(displayStatus || "unknown").toUpperCase()}
                       </Text>
                     </View>
                   </View>

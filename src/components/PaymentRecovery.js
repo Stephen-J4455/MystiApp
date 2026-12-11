@@ -1,10 +1,12 @@
 import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
+import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
 import { supabase } from "../lib/supabase";
+import { PrimaryButton } from "./ui";
 
 const PAGE_SIZE = 25;
 
@@ -46,6 +48,19 @@ export function PaymentRecoveryAction({ reference, kind, onComplete }) {
     }
   };
   if (complete) return <Text style={{ color: c.textPrimary }}>Payment confirmed</Text>;
+  if (kind === "topup") return (
+    <View style={{
+      gap: 8, paddingTop: 10, marginTop: 4,
+      borderTopWidth: 1, borderTopColor: c.hairline,
+    }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+        <Ionicons name="time-outline" size={16} color={c.textMuted} />
+        <Text style={{ flex: 1, color: c.textSecondary }}>Awaiting payment verification</Text>
+      </View>
+      <PrimaryButton title="Verify payment" icon="shield-checkmark-outline"
+        loading={busy} onPress={verify} />
+    </View>
+  );
   return <View style={{ gap: 6 }}>
     <Text style={{ color: c.textPrimary }}>Awaiting Payment Verification</Text>
     <Pressable accessibilityRole="button" disabled={busy} onPress={verify}

@@ -33,7 +33,7 @@ const methods = ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"];
 const publicOperations = ["packages", "wallet", "orders", "orders/status", "topups", "topups/verify", "unknown"];
 const sessionOperations = [
   "overview", "issue", "revoke", "ledger", "list", "orders", "monitor", "resolve",
-  "package_status", "provider_products", "save_package",
+  "package_status", "provider_products", "save_package", "refreshStatuses",
 ];
 type Event = {
   service: string; operation: string; method: string; status: number;
@@ -391,11 +391,12 @@ async function adminOrders(body: Data, scope: string) {
   const status = body.status ?? "all";
   const filters = {
     all: "", processing: "&status=in.(dispatching,submitted,provider_review)",
-    complete: "&status=eq.delivered", refunded: "&status=eq.refunded",
+    complete: "&or=(status.eq.delivered,provider_status.in.(completed,delivered))",
+    refunded: "&status=eq.refunded",
   };
   if (typeof status !== "string" || !Object.hasOwn(filters, status)) return failure("invalid_status", 400);
   const rows = await database<Array<Order & Data>>(
-    `mysti_partner_orders?select=order_id,owner_id,package_id,phone,price_pesewas,status,provider_order_id,created_at,user_profiles(full_name,business_name)&${scope}${filters[status as keyof typeof filters]}&order=created_at.desc,order_id.desc&${page.query}`,
+    `mysti_partner_orders?select=order_id,owner_id,package_id,phone,price_pesewas,status,provider_order_id,provider_status,created_at,user_profiles(full_name,business_name)&${scope}${filters[status as keyof typeof filters]}&order=created_at.desc,order_id.desc&${page.query}`,
   );
   const orders = rows.slice(0, page.limit);
   const ids = [...new Set(orders.map((row) => row.package_id).filter((id) => uuid.test(id)))];
@@ -404,10 +405,24 @@ async function adminOrders(body: Data, scope: string) {
       `mysti_partner_packages?select=id,provider,network,bundle&${scope}&id=in.(${ids.join(",")})`,
     ) : [];
   const byId = new Map(packages.map((item) => [item.id, item]));
+  const rules = scope === "is_test=is.false"
+    ? await database<Array<{ provider: Provider }>>("mysti_order_status_display?select=provider&audience=eq.api&source=eq.provider")
+    : [];
+  const autoProviders = new Set(rules.map((rule) => rule.provider));
+  const displayed = orders.map((order) => {
+    const pkg = byId.get(order.package_id) ?? null;
+    const internal = displayedStatus(order);
+    const providerStatus = internal !== "refunded" && pkg && autoProviders.has(pkg.provider)
+      ? order.provider_status : null;
+    return {
+      ...order, status: internal, package: pkg,
+      display_status: providerStatus === "refunded" ? "failed" : providerStatus ?? internal,
+    };
+  });
   return json({
-    rows: orders.map((order) => ({
-      ...order, status: displayedStatus(order), package: byId.get(order.package_id) ?? null,
-    })),
+    rows: displayed.filter((order) => status === "complete"
+      ? ["completed", "delivered"].includes(order.display_status)
+      : status !== "processing" || ["dispatching", "submitted", "provider_review", "processing"].includes(order.display_status)),
     has_more: rows.length > page.limit,
   });
 }
@@ -632,6 +647,16 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
   }
 
   if (body?.action === "orders") return await adminOrders(body, environment);
+  if (body?.action === "refreshStatuses") {
+    if (isTest) return json({ statuses: {} });
+    const cutoff = new Date(Date.now() - 14 * 86_400_000).toISOString();
+    const rows = await database<Order[]>(
+      `mysti_partner_orders?${environment}&status=neq.refunded&provider_order_id=not.is.null&or=(provider_status.is.null,provider_status.neq.delivered)&created_at=gte.${encodeURIComponent(cutoff)}&order=created_at.desc&limit=12`,
+    );
+    const statuses = Object.fromEntries(await Promise.all(rows.map(async (order) =>
+      [order.order_id, await partnerOrderStatus(order, isTest, environment)] as const)));
+    return json({ statuses });
+  }
   if (body?.action === "ledger") return await ledger(body, environment, true);
   if (body?.action === "monitor") return await monitor(body, environment);
 

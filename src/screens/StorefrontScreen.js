@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Image, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, DeviceEventEmitter, Image, Linking, Platform, Pressable, ScrollView, Share, StyleSheet, Switch, Text, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -8,6 +8,7 @@ import { useProfile } from "../contexts/ProfileContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
+import { PROVIDER_STATUS_SYNCED } from "../hooks/useProviderStatusSync";
 import { copyToClipboard } from "../lib/clipboard";
 import { getProviderDisplayName } from "../lib/providerDisplay";
 import { formatOrderStatusLabel, resolveStorefrontOrderStatus } from "../lib/orderStatus";
@@ -555,6 +556,15 @@ function GuestOrders({ ownerId }) {
   const [confirmation, setConfirmation] = useState(null);
   const [saving, setSaving] = useState(false);
   const resolving = useRef(false);
+
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener(PROVIDER_STATUS_SYNCED, ({ storefrontStatuses }) => {
+      if (!storefrontStatuses || !Object.keys(storefrontStatuses).length) return;
+      setOrders((rows) => rows.map((row) => storefrontStatuses[row.id]
+        ? { ...row, provider_status: storefrontStatuses[row.id] } : row));
+    });
+    return () => subscription.remove();
+  }, []);
 
   useFocusEffect(useCallback(() => {
     let active = true;

@@ -217,16 +217,19 @@ const json = (body: unknown, status = 200) =>
 // Keep in sync with the CHECK constraint on public.api_cost_settings.audience.
 const API_COST_AUDIENCES = ["super_agent", "normal_user"];
 
-const resolvePaystackSecret = (request: Request) => {
+const isTestRequest = (request: Request) => {
   let deployedName = "";
   try {
     deployedName = new URL(request.url).pathname.split("/").filter(Boolean).pop() || "";
   } catch {
     deployedName = "";
   }
-  const isTest = deployedName.endsWith("-test");
+  return deployedName.endsWith("-test");
+};
+
+const resolvePaystackSecret = (request: Request) => {
   return Deno.env.get(
-    isTest ? "TEST_PAYSTACK_SECRET_KEY" : "PAYSTACK_SECRET_KEY",
+    isTestRequest(request) ? "TEST_PAYSTACK_SECRET_KEY" : "PAYSTACK_SECRET_KEY",
   ) || null;
 };
 
@@ -1272,6 +1275,54 @@ Deno.serve(async (req) => {
         }),
         balances: walletResult.data || [],
       });
+    }
+
+    if (action === "verifyStorefrontPayment") {
+      if (!isAdmin || identity.profileMissing)
+        return json({ error: "Administrator access required" }, 403);
+
+      const orderId = String(body.orderId || "").trim();
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(orderId)) {
+        return json({ error: "Invalid storefront order ID" }, 400);
+      }
+
+      const isTest = isTestRequest(req);
+      const { data: payment, error: paymentError } = await admin
+        .from("mysti_store_payments")
+        .select("reference")
+        .eq("order_id", orderId)
+        .eq("is_test", isTest)
+        .maybeSingle();
+      if (paymentError) throw paymentError;
+      if (!payment) {
+        return json({ error: "No storefront payment was found for this order in the current environment." }, 404);
+      }
+
+      const verifier = isTest ? "storefront-verify-payment-test" : "storefront-verify-payment";
+      const verification = await fetch(`${supabaseUrl}/functions/v1/${verifier}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${serviceRoleKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ reference: payment.reference }),
+        signal: AbortSignal.timeout(55_000),
+      });
+      const { result } = await verification.json().catch(() => ({}));
+      if (result === "payment_mismatch") {
+        return json({ error: "The Paystack transaction does not match this checkout." }, 409);
+      }
+      if (!verification.ok || !["awaiting_payment", "dispatching", "sent_to_provider", "provider_review", "test_paid"].includes(result)) {
+        return json({ error: "The storefront verifier is unavailable. Try again shortly." }, 502);
+      }
+
+      const { data: order, error: orderError } = await admin
+        .from("mysti_store_orders")
+        .select("id, status, payment_updated_at, provider_order_id")
+        .eq("id", orderId)
+        .single();
+      if (orderError) throw orderError;
+      return json({ result, order });
     }
 
     if (action === "declinePendingWalletTopup") {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState, useRef } from "react";
 import { NavigationContainer } from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
 import { AppState, Linking, Platform } from "react-native";
+import { useProviderStatusSync } from "./src/hooks/useProviderStatusSync";
 import * as Notifications from "expo-notifications";
 import * as SplashScreen from "expo-splash-screen";
 import Constants from "expo-constants";
@@ -120,6 +121,7 @@ function DockHost({ navigationRef, currentRouteName, isSignedIn, account }) {
 
 export default function App() {
   const [user, setUser] = useState(null);
+  useProviderStatusSync(user?.id);
   const [userRole, setUserRole] = useState(null);
   const [isAgent, setIsAgent] = useState(false);
   const [authInitialized, setAuthInitialized] = useState(false);

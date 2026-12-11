@@ -82,6 +82,13 @@ const normalizeRole = (value: unknown): CanonicalRole | null => {
 };
 
 const identityIsAdmin = (identity: Identity) => identity.role === "admin";
+const canCheckOrder = (
+  identity: Identity,
+  rows: Array<{ ownerId: string | null; superAgentId: string | null }>,
+) => rows.length > 0 && (identityIsAdmin(identity) || rows.some((row) =>
+  row.ownerId === identity.id ||
+  (!identity.profileMissing && identity.role === "super_agent" && row.superAgentId === identity.id),
+));
 
 /**
  * Resolves the caller from the JWT, then overrides role and ownership from
@@ -241,19 +248,19 @@ const syncProviderStatus = async ({
   const [agentRows, orderRows, paymentRows] = await Promise.all([
     admin
       .from("agent_orders")
-      .select(`id, agent_id, ${providerStatusColumn}`)
+      .select(`id, agent_id, super_agent_id, ${providerStatusColumn}`)
       .eq("jehuca_order_id", orderId)
       .eq("provider_name", providerName),
       // Provider selection is snapshotted on the order, so status remains
       // routable after the administrator switches the active catalog.
     admin
       .from("orders")
-      .select(`id, user_id, ${providerStatusColumn}`)
+      .select(`id, user_id, super_agent_id, ${providerStatusColumn}`)
       .eq("jehuca_order_id", orderId)
       .eq("provider_name", providerName),
     admin
       .from("payment_transactions")
-      .select(`id, user_id, ${providerStatusColumn}`)
+      .select(`id, user_id, super_agent_id, ${providerStatusColumn}`)
       .eq("jehuca_order_id", orderId)
       .eq("provider_name", providerName),
   ]);
@@ -263,28 +270,13 @@ const syncProviderStatus = async ({
   const paymentMatches = paymentRows.data ?? [];
 
   const allMatches = [
-    ...agentMatches.map((r) => ({ ownerId: r.agent_id as string | null })),
-    ...orderMatches.map((r) => ({ ownerId: r.user_id as string | null })),
-    ...paymentMatches.map((r) => ({ ownerId: r.user_id as string | null })),
+    ...agentMatches.map((r) => ({ ownerId: r.agent_id, superAgentId: r.super_agent_id })),
+    ...orderMatches.map((r) => ({ ownerId: r.user_id, superAgentId: r.super_agent_id })),
+    ...paymentMatches.map((r) => ({ ownerId: r.user_id, superAgentId: r.super_agent_id })),
   ];
 
-  if (allMatches.length === 0) {
+  if (!canCheckOrder(identity, allMatches)) {
     return { updated: false, rows: 0, forbidden: true };
-  }
-
-  // Authorization. `payment_transactions.user_id` is the BUYER, which for a
-  // super-agent purchase is the agent, so it is a valid owner check.
-  if (!identityIsAdmin(identity)) {
-    const owned = allMatches.some(
-      (m) => m.ownerId != null && m.ownerId === identity.id,
-    );
-    if (!owned) {
-      console.warn(
-        "[check-order-status] Caller does not own this order",
-        orderId,
-      );
-      return { updated: false, rows: 0, forbidden: true };
-    }
   }
 
   // Nothing resolvable from the provider. Leave the stored value alone
@@ -428,28 +420,38 @@ const syncProviderStatusesBatch = async ({
   const [agentRows, orderRows, paymentRows] = await Promise.all([
     admin
       .from("agent_orders")
-      .select(`id, agent_id, jehuca_order_id, ${providerStatusColumn}`)
+      .select(`id, agent_id, super_agent_id, jehuca_order_id, ${providerStatusColumn}`)
       .in("jehuca_order_id", orderIds)
       .eq("provider_name", providerName),
     admin
       .from("orders")
-      .select(`id, user_id, jehuca_order_id, ${providerStatusColumn}`)
+      .select(`id, user_id, super_agent_id, jehuca_order_id, ${providerStatusColumn}`)
       .in("jehuca_order_id", orderIds)
       .eq("provider_name", providerName),
     admin
       .from("payment_transactions")
-      .select(`id, user_id, jehuca_order_id, ${providerStatusColumn}`)
+      .select(`id, user_id, super_agent_id, jehuca_order_id, ${providerStatusColumn}`)
       .in("jehuca_order_id", orderIds)
       .eq("provider_name", providerName),
   ]);
+
+  const queryError = agentRows.error ?? orderRows.error ?? paymentRows.error;
+  if (queryError) throw queryError;
+
+  interface BatchRow {
+    id: number;
+    ownerId: string | null;
+    superAgentId: string | null;
+    status: string | null;
+  }
 
   // Group the rows by the provider id they carry.
   const byOrderId = new Map<
     string,
     {
-      agent: Array<{ id: number; ownerId: string | null; status: string | null }>;
-      order: Array<{ id: number; ownerId: string | null; status: string | null }>;
-      payment: Array<{ id: number; ownerId: string | null; status: string | null }>;
+      agent: BatchRow[];
+      order: BatchRow[];
+      payment: BatchRow[];
     }
   >();
 
@@ -460,22 +462,12 @@ const syncProviderStatusesBatch = async ({
     return byOrderId.get(orderId)!;
   };
 
-  // The rows are grouped by the provider id they carry.
-  //
-  // The shape is spelled out rather than inferred, because the admin client
-  // is deliberately loosely typed (`createClient<any, ...>`) and `any` would
-  // otherwise leak into every callback parameter below.
-  interface BatchRow {
-    id: number;
-    ownerId: string | null;
-    status: string | null;
-  }
-
   (agentRows.data ?? []).forEach((row: Record<string, unknown>) => {
     const key = String(row.jehuca_order_id);
     group(key).agent.push({
       id: row.id as number,
       ownerId: (row.agent_id as string | null) ?? null,
+      superAgentId: (row.super_agent_id as string | null) ?? null,
       status: (row[providerStatusColumn] as string | null) ?? null,
     });
   });
@@ -484,6 +476,7 @@ const syncProviderStatusesBatch = async ({
     group(key).order.push({
       id: row.id as number,
       ownerId: (row.user_id as string | null) ?? null,
+      superAgentId: (row.super_agent_id as string | null) ?? null,
       status: (row[providerStatusColumn] as string | null) ?? null,
     });
   });
@@ -492,6 +485,7 @@ const syncProviderStatusesBatch = async ({
     group(key).payment.push({
       id: row.id as number,
       ownerId: (row.user_id as string | null) ?? null,
+      superAgentId: (row.super_agent_id as string | null) ?? null,
       status: (row[providerStatusColumn] as string | null) ?? null,
     });
   });
@@ -508,30 +502,14 @@ const syncProviderStatusesBatch = async ({
     const providerResponse = responseByOrderId.get(orderId) ?? null;
 
     const allMatches = [
-      ...(matches?.agent ?? []).map((r) => ({ ownerId: r.ownerId })),
-      ...(matches?.order ?? []).map((r) => ({ ownerId: r.ownerId })),
-      ...(matches?.payment ?? []).map((r) => ({ ownerId: r.ownerId })),
+      ...(matches?.agent ?? []),
+      ...(matches?.order ?? []),
+      ...(matches?.payment ?? []),
     ];
 
-    if (allMatches.length === 0) {
+    if (!canCheckOrder(identity, allMatches)) {
       outcomes.set(orderId, { updated: false, rows: 0, forbidden: true });
       continue;
-    }
-
-    // Authorization. `payment_transactions.user_id` is the BUYER, which for a
-    // super-agent purchase is the agent, so it is a valid owner check.
-    if (!identityIsAdmin(identity)) {
-      const owned = allMatches.some(
-        (m) => m.ownerId != null && m.ownerId === identity.id,
-      );
-      if (!owned) {
-        console.warn(
-          "[check-order-status] Caller does not own this order",
-          orderId,
-        );
-        outcomes.set(orderId, { updated: false, rows: 0, forbidden: true });
-        continue;
-      }
     }
 
     // Nothing resolvable from the provider. Leave the stored value alone
@@ -717,14 +695,16 @@ function normalizeStorefrontProviderStatus(value: unknown): string | null {
 async function refreshStorefrontOrders(
   authClient: AdminClient,
   admin: AdminClient,
-  ownerId: string,
+  ownerId: string | null,
   ids: string[],
 ) {
   // The seller RLS policy and explicit owner filter both apply before
   // any privileged payment lookup or external provider request.
-  const { data: orders, error } = await authClient.from("mysti_store_orders")
-    .select("id,provider_order_id,provider_status")
-    .eq("owner_id", ownerId).eq("status", "sent_to_provider").in("id", ids);
+  const source = ownerId ? authClient : admin;
+  const ordersQuery = source.from("mysti_store_orders")
+    .select("id,owner_id,provider_order_id,provider_status")
+    .eq("status", "sent_to_provider").in("id", ids);
+  const { data: orders, error } = await (ownerId ? ordersQuery.eq("owner_id", ownerId) : ordersQuery);
   if (error) throw error;
   if (!orders?.length) return {};
 
@@ -740,7 +720,7 @@ async function refreshStorefrontOrders(
     const payment = paymentsByOrder.get(order.id);
     const provider = payment?.package?.provider;
     const reference = order.provider_order_id;
-    if ((saved && saved !== "processing") || !reference ||
+    if (saved === "delivered" || !reference ||
       payment?.provider_order_id !== reference || (provider !== "jehuca" && provider !== "bisdel")) {
       return [order.id, saved];
     }
@@ -752,15 +732,15 @@ async function refreshStorefrontOrders(
       // Conditional writes keep overlapping checks from overwriting a
       // status that was saved while their provider requests were in flight.
       const update = admin.from("mysti_store_orders").update({ provider_status: status })
-        .eq("id", order.id).eq("owner_id", ownerId).eq("status", "sent_to_provider")
+        .eq("id", order.id).eq("owner_id", order.owner_id).eq("status", "sent_to_provider")
         .eq("provider_order_id", reference);
       const { data: updated, error: updateError } = await (saved
         ? update.eq("provider_status", saved)
         : update.is("provider_status", null)).select("provider_status").maybeSingle();
       if (updateError) throw updateError;
       if (updated) return [order.id, updated.provider_status];
-      const { data: current, error: readError } = await authClient.from("mysti_store_orders")
-        .select("provider_status").eq("id", order.id).eq("owner_id", ownerId)
+      const { data: current, error: readError } = await source.from("mysti_store_orders")
+        .select("provider_status").eq("id", order.id).eq("owner_id", order.owner_id)
         .eq("status", "sent_to_provider").maybeSingle();
       if (readError) throw readError;
       return [order.id, current?.provider_status ?? null];
@@ -770,6 +750,89 @@ async function refreshStorefrontOrders(
     }
   }));
   return Object.fromEntries(results.filter(([, status]) => status));
+}
+
+const RECENT_LIMIT = 12;
+const recentChecks = new Map<string, number>();
+
+async function refreshRecentOrders(authClient: AdminClient, admin: AdminClient, identity: Identity) {
+  const isAdmin = identityIsAdmin(identity);
+  const key = isAdmin ? "admin" : identity.id;
+  const now = Date.now();
+  if (now - (recentChecks.get(key) ?? 0) < 60_000) return { skipped: true };
+  if (recentChecks.size >= 500) {
+    for (const [id, checkedAt] of recentChecks) {
+      if (now - checkedAt >= 60_000) recentChecks.delete(id);
+    }
+    if (recentChecks.size >= 500) return { skipped: true };
+  }
+  recentChecks.set(key, now);
+
+  const cutoff = new Date(now - 14 * 86_400_000).toISOString();
+  const tables = [
+    ["orders", "user_id"],
+    ["agent_orders", "agent_id"],
+    ["payment_transactions", "user_id"],
+  ] as const;
+
+  const refreshProvider = async (providerName: "jehuca" | "bisdel") => {
+    const column = providerName === "bisdel" ? "bisdel_order_status" : "jehuca_order_status";
+    const pages = await Promise.all(tables.map(async ([table, owner]) => {
+      let query = admin.from(table).select("jehuca_order_id, created_at")
+        .eq("provider_name", providerName).not("jehuca_order_id", "is", null)
+        .gte("created_at", cutoff).or(`${column}.is.null,${column}.not.ilike.delivered`)
+        .order("created_at", { ascending: false }).limit(RECENT_LIMIT);
+      if (!isAdmin) {
+        query = identity.role === "super_agent"
+          ? query.or(`${owner}.eq.${identity.id},super_agent_id.eq.${identity.id}`)
+          : query.eq(owner, identity.id);
+      }
+      const { data, error } = await query;
+      if (error) throw error;
+      return data ?? [];
+    }));
+    const ids = Array.from(new Set(pages.flat()
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .map((row) => String(row.jehuca_order_id || "").trim()).filter(Boolean))).slice(0, RECENT_LIMIT);
+    const statuses = new Map<string, string | null>();
+    const responses = new Map<string, unknown>();
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const result = await fetchProviderStatus(providerName, id);
+        if (!result.failed && isRealStatus(result.status)) {
+          statuses.set(id, result.status.trim());
+          responses.set(id, result.data);
+        }
+      } catch (error) {
+        console.warn("Recent order status lookup failed", providerName, id, error);
+      }
+    }));
+    await syncProviderStatusesBatch({
+      admin, identity, providerName, orderIds: [...statuses.keys()],
+      statusByOrderId: statuses, responseByOrderId: responses,
+    });
+  };
+
+  const refreshStorefronts = async () => {
+    if (!isAdmin && identity.role === "normal_user") return {};
+    let query = admin.from("mysti_store_orders").select("id")
+      .eq("status", "sent_to_provider").not("provider_order_id", "is", null)
+      .or("provider_status.is.null,provider_status.neq.delivered")
+      .gte("created_at", cutoff).order("created_at", { ascending: false }).limit(RECENT_LIMIT);
+    if (!isAdmin) query = query.eq("owner_id", identity.id);
+    const { data, error } = await query;
+    if (error) throw error;
+    const ids = (data ?? []).map((row) => row.id);
+    return ids.length ? refreshStorefrontOrders(authClient, admin, isAdmin ? null : identity.id, ids) : {};
+  };
+
+  const results = await Promise.allSettled([
+    refreshProvider("jehuca"), refreshProvider("bisdel"), refreshStorefronts(),
+  ]);
+  results.forEach((result) => {
+    if (result.status === "rejected") console.warn("Recent provider sync failed", result.reason);
+  });
+  return { storefrontStatuses: results[2].status === "fulfilled" ? results[2].value : {} };
 }
 
 Deno.serve(async (req) => {
@@ -843,6 +906,11 @@ Deno.serve(async (req) => {
 
     const url = new URL(req.url);
     const body = await req.json().catch(() => ({}));
+    if (body?.refreshRecent === true) {
+      const headers = { ...corsHeaders, "Cache-Control": "no-store" };
+      if (identity.profileMissing) return Response.json({ success: false }, { status: 403, headers });
+      return Response.json({ success: true, ...await refreshRecentOrders(authClient, admin, identity) }, { headers });
+    }
     if (body?.storefrontOrderIds !== undefined) {
       const ids = body.storefrontOrderIds;
       const headers = { ...corsHeaders, "Content-Type": "application/json" };

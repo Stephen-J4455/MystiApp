@@ -9,6 +9,7 @@ import {
   StatusBar,
   Platform,
   StyleSheet,
+  DeviceEventEmitter,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -25,6 +26,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { EmptyState } from "../components/ui";
 import ComplaintSheet from "../components/ComplaintSheet";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
+import { PROVIDER_STATUS_SYNCED } from "../hooks/useProviderStatusSync";
 import { fonts } from "../components/theme";
 import {
   formatOrderStatusLabel,
@@ -505,6 +507,16 @@ export default function HistoryScreen({ navigation }) {
   const dockPadding = useDockBottomPadding(12);
 
   const [transactions, setTransactions] = useState([]);
+  useEffect(() => {
+    const subscription = DeviceEventEmitter.addListener(PROVIDER_STATUS_SYNCED, ({ storefrontStatuses }) => {
+      if (!storefrontStatuses || !Object.keys(storefrontStatuses).length) return;
+      setTransactions((rows) => rows.map((row) =>
+        row.orderType === "storefront" && storefrontStatuses[row.id]
+          ? { ...row, provider_status: storefrontStatuses[row.id] } : row,
+      ));
+    });
+    return () => subscription.remove();
+  }, []);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   // Whether there is more history below the last loaded page. False once every
