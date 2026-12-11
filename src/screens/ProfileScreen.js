@@ -457,12 +457,6 @@ export default function ProfileScreen({ navigation }) {
 
   const aboutRows = [
     {
-      icon: "document-text-outline",
-      tint: c.sky,
-      title: "Privacy Policy",
-      onPress: () => navigation.navigate("PrivacyPolicy"),
-    },
-    {
       icon: "logo-whatsapp",
       tint: "#25D366",
       title: "Contact Admin",
@@ -838,6 +832,17 @@ export default function ProfileScreen({ navigation }) {
           <Text style={s.signOutHint}>
             You will need to sign in again to access your account.
           </Text>
+          <TouchableOpacity
+            style={s.privacyLink}
+            accessibilityRole="link"
+            onPress={() => {
+              Linking.openURL("https://mystiwanebiz.vercel.app/privacypolicy")
+                .catch(() => showError("Could not open Privacy Policy", "Please try again."));
+            }}
+          >
+            <Text style={s.privacyLinkText}>Privacy Policy</Text>
+            <Ionicons name="open-outline" size={14} color={c.textSecondary} />
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </View>
@@ -1133,6 +1138,19 @@ const buildStyles = (c, topInset = 0) =>
       fontSize: 11.5,
       color: c.textMuted,
       textAlign: "center",
+    },
+    privacyLink: {
+      alignSelf: "center",
+      flexDirection: "row",
+      alignItems: "center",
+      minHeight: 44,
+      paddingHorizontal: 12,
+      gap: 6,
+    },
+    privacyLinkText: {
+      fontFamily: fonts.bodyBold,
+      fontSize: 13,
+      color: c.textSecondary,
     },
 
     /* ---------- Skeleton ---------- */

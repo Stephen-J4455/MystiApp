@@ -18,7 +18,6 @@ import {
   reorderHeldOrder,
 } from "../lib/heldOrderReorder";
 import {
-  fetchNamedTopups,
   fetchSubAgentBalances,
   fetchSubAgentOrders,
     fetchSubAgentWalletOrders,
@@ -29,7 +28,7 @@ import {
 } from "../lib/superAgentRoster";
 import colors from "../components/theme";
 import { ThemedScreen } from "../components/ui";
-import PendingPayments, { PaymentRecoveryAction } from "../components/PaymentRecovery";
+import PendingPayments from "../components/PaymentRecovery";
 
 /**
  * What the screen is showing.
@@ -150,12 +149,6 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
           .maybeSingle();
         {
           const c = s?.subaccount_code;
-          const { data: tu, error: e1 } = await supabase
-            .from("wallet_topups")
-            .select("*")
-            .eq("agent_id", user.id)
-            .order("created_at", { ascending: false })
-            .limit(100);
           const { data: od, error: e2 } = await supabase
             .from("payment_transactions")
             .select("*")
@@ -163,21 +156,8 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
             .order("created_at", { ascending: false })
             .limit(100);
 
-          if (e1 || e2) throw e1 || e2;
+          if (e2) throw e2;
           const a = [];
-          (tu || []).forEach((t) =>
-            a.push({
-              ...t,
-              source: "wallet_topup",
-              amountDisplay: "Ghc " + Number(t.amount || 0).toFixed(2),
-              statusColor:
-                t.status === "success" || t.status === "credited"
-                  ? colors.success
-                  : t.status === "pending"
-                    ? colors.warning
-                    : colors.danger,
-            }),
-          );
           (od || []).forEach((o) =>
             a.push({
               ...o,
@@ -220,7 +200,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
           // policy on one table cannot blank the other two. That is deliberate:
           // these reads return `[]` on denial (HTTP 200, no error), which is the
           // silent-zero trap - one broken leg must not read as "no activity".
-          const [ordersResult, walletOrdersResult, paymentsResult, balancesResult, topupsResult] =
+          const [ordersResult, walletOrdersResult, paymentsResult, balancesResult] =
             await Promise.all([
               fetchSubAgentOrders({ superAgentId: user.id, limit: 100 }),
                             // Wallet-funded orders, which live in `orders` rather than
@@ -242,24 +222,6 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                             }),
                             fetchSubAgentPayments({ superAgentId: user.id, limit: 100 }),
               fetchSubAgentBalances({ superAgentId: user.id }),
-                        // Top-ups are fetched here for the first time. The screen previously
-                        // read `wallet_topups` only on its OWN tab, filtered by
-                        // `agent_id = user.id` - which is the super agent funding their own
-                        // wallet. A sub-agent funding the same wallet writes a row whose
-                        // payer is the SUB-AGENT and whose `wallet_owner_id` is the super
-                        // agent, so that query matched none of it. The roster tab
-                        // therefore showed orders and wallet movements but no top-ups at
-                        // all, which is why "top-ups work, orders and top-ups don't" read
-                        // as one symptom on two screens.
-                        fetchNamedTopups({ superAgentId: user.id, limit: 100 }).catch(
-                          (error) => {
-                            // Per-source, not fatal: a denied read of `wallet_topups`
-                            // returns `[]` rather than an error, and one missing leg must
-                            // not blank the orders and ledger beside it.
-                            console.error("Failed to load wallet top-ups:", error);
-                            return [];
-                          },
-                        ),
                       ]);
 
                     const agentOrders = ordersResult || [];
@@ -270,7 +232,6 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                                         const agentWalletOrders = walletOrdersResult || [];
                                         const agentPayments = paymentsResult || [];
                     const roster = balancesResult || [];
-                    const namedTopups = topupsResult || [];
 
           setSubAgents(roster);
 
@@ -413,34 +374,6 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
             };
           });
 
-          // Top-ups rendered onto the roster timeline. NOT deduplicated against
-          // the ledger rows: a sub-agent's top-up produces a top-up row AND the
-          // mirror leg on the super agent's wallet ledger, and they are two real
-          // facts about the same money - the money that arrived, and the mirror
-          // movement it created. Collapsing them would lose one of the two, the
-          // same reason orders and their payment rows are joined rather than
-          // emitted twice.
-          // Only the rows a SUB-AGENT funded. `fetchNamedTopups` matches on
-          // `wallet_owner_id`, which is the super agent for BOTH shapes, so it
-          // returns the super agent's own funding too - and that already appears
-          // on the "My activity" tab, which reads the same table. Without this
-          // filter one top-up shows on both tabs of the same screen. Compared as
-          // strings because the payer arrives from Postgres as a uuid and the
-          // caller comes from the auth session.
-          const rosterTopupRows = namedTopups
-            .filter((topup) => topup.isSubAgentTransaction)
-            .map((topup) => ({
-            ...topup,
-            source: "sub_agent_topup",
-            amountDisplay: "Ghc " + Number(topup.amount || 0).toFixed(2),
-            statusColor:
-              topup.status === "success" || topup.status === "credited"
-                ? colors.success
-                : topup.status === "pending"
-                  ? colors.warning
-                  : colors.danger,
-          }));
-
           // Two lists, not one merged list plus a filter in the render. A single
           // list with a `scope ===` test inside `map()` still builds every row of
           // the other tab's markup and relies on a conditional to hide it, which
@@ -453,16 +386,11 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
           // agents did"; they are distinguished by `source` in the card body
           // rather than by which tab they sit in.
           setRosterTransactions(
-                      [...rosterRows, ...rosterWalletRows, ...rosterTopupRows, ...ledgerRows].sort(
+            [...rosterRows, ...rosterWalletRows, ...ledgerRows].sort(
               (x, y) => new Date(y.created_at) - new Date(x.created_at),
             ),
           );
-          setOwnTransactions(
-            a.filter(
-              (row) =>
-                row.source === "wallet_topup" || row.source === "data_purchase",
-            ),
-          );
+          setOwnTransactions(a);
         }
       } catch (err) {
         console.error(err);
@@ -635,7 +563,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                     </View>
                   ) : null}
 
-                  {scope === "mine" && <PendingPayments includeTopups={false} refreshing={loading} onComplete={loadTransactions} />}
+                  {scope === "mine" && <PendingPayments refreshing={loading} onComplete={loadTransactions} />}
                   {transactions.length === 0 ? (
                     <View style={styles.emptyContainer}>
                       <Ionicons name="receipt-outline" size={64} color={colors.border} />
@@ -659,11 +587,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                           : false;
                         const reorderBusy = reorderingId === tx.id;
                         const typeLabel =
-                          tx.source === "wallet_topup"
-                            ? "Wallet Top-up"
-                                                    : tx.source === "sub_agent_topup"
-                                                      ? `Top-up${tx.subAgentName ? ` · ${tx.subAgentName}` : ""}`
-                                                      : tx.source === "sub_agent_order"
+                          tx.source === "sub_agent_order"
                                                       ? "Sub-agent Order"
                                                                                                             : tx.source === "sub_agent_wallet_order"
                                                                                                               ? `Wallet Purchase${tx.subAgentName ? ` · ${tx.subAgentName}` : ""}`
@@ -671,10 +595,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                                                         ? "Wallet Movement"
                                                         : "Data Purchase";
                                                 const icon =
-                                                  tx.source === "wallet_topup" ||
-                                                  tx.source === "sub_agent_topup"
-                                                    ? "wallet"
-                                                    : tx.source === "sub_agent_order" || tx.source === "sub_agent_wallet_order"
+                                                  tx.source === "sub_agent_order" || tx.source === "sub_agent_wallet_order"
                                                       ? "cart-outline"
                                                       : tx.source === "sub_agent_ledger"
                                                         ? "swap-horizontal-outline"
@@ -702,8 +623,6 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                     </View>
                   </View>
                   <View style={styles.txBody}>
-                    {tx.source === "wallet_topup" && ["pending", "failed"].includes(tx.status) && tx.reference &&
-                      <PaymentRecoveryAction reference={tx.reference} kind="topup" onComplete={loadTransactions} />}
                     <View style={styles.txInfoRow}>
                       <Text style={styles.txInfoLabel}>Reference</Text>
                       <Text style={styles.txInfoValue} numberOfLines={1}>

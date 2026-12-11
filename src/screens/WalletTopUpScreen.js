@@ -13,6 +13,7 @@ import {
   TextInput,
   Modal,
   Platform,
+  ActivityIndicator,
 } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { Ionicons } from "@expo/vector-icons";
@@ -22,6 +23,8 @@ import { useNotification } from "../contexts/NotificationContext";
 import { fonts } from "../components/theme";
 import { getEdgeFunctionName } from "../lib/env";
 import { retainsWallet } from "../lib/superAgent";
+import { fetchNamedTopups } from "../lib/superAgentRoster";
+import { PaymentRecoveryAction } from "../components/PaymentRecovery";
 import { WebView } from "react-native-webview";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { ThemedScreen, themedStyles } from "../components/ui";
@@ -31,6 +34,18 @@ import {
   fetchPaymentChargeSettings,
   getTransactionChargeAmount,
 } from "../lib/paymentSettings";
+
+const TOP_UP_PAGE_SIZE = 20;
+const topUpDate = new Intl.DateTimeFormat("en-GH", {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+const topUpStatuses = {
+  success: ["Credited", "mint"],
+  credited: ["Credited", "mint"],
+  pending: ["Pending", "amber"],
+  failed: ["Failed", "rose"],
+};
 
 // Escape user-controlled strings before interpolating into inline JS / HTML
 // to prevent injection (e.g. breaking out of a quoted string with a `'`).
@@ -179,9 +194,75 @@ export default function WalletTopUpScreen({ navigation }) {
     walletTopUpPercent: 1.95,
   });
   const [grossTopUpAmount, setGrossTopUpAmount] = useState(0);
+  const [historyUserId, setHistoryUserId] = useState(null);
+  const [topUps, setTopUps] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(null);
+  const historyPage = useRef({ request: 0, offset: 0, busy: false, hasMore: false });
   const predefinedAmounts = [50, 100, 200, 500, 1000];
   const MIN_AMOUNT = 5;
   const MAX_AMOUNT = 5000;
+
+  const loadTopUpHistory = useCallback(async (reset = false) => {
+    const page = historyPage.current;
+    if (!historyUserId || (!reset && (page.busy || !page.hasMore))) return;
+    const request = ++page.request;
+    const offset = reset ? 0 : page.offset;
+    page.busy = true;
+    setHistoryLoading(true);
+    setHistoryError(null);
+
+    try {
+      let rows;
+      if (isSuperAgentUser) {
+        rows = await fetchNamedTopups({
+          superAgentId: historyUserId, from: offset, to: offset + TOP_UP_PAGE_SIZE,
+        });
+      } else {
+        const { data, error } = await supabase.from("wallet_topups")
+          .select("id, agent_id, amount, status, reference, created_at")
+          .eq("agent_id", historyUserId)
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
+          .range(offset, offset + TOP_UP_PAGE_SIZE);
+        if (error) throw error;
+        rows = data;
+      }
+      if (page.request !== request) return;
+      const items = rows.slice(0, TOP_UP_PAGE_SIZE);
+      page.hasMore = rows.length > TOP_UP_PAGE_SIZE;
+      page.offset = offset + items.length;
+      setTopUps((current) => {
+        if (reset) return items;
+        const seen = new Set(current.map((row) => row.id));
+        return [...current, ...items.filter((row) => !seen.has(row.id))];
+      });
+    } catch (error) {
+      if (page.request !== request) return;
+      console.error("Could not load wallet top-up history:", error);
+      setHistoryError({ reset });
+    } finally {
+      if (page.request === request) {
+        page.busy = false;
+        setHistoryLoading(false);
+      }
+    }
+  }, [historyUserId, isSuperAgentUser]);
+
+  useEffect(() => {
+    const page = historyPage.current;
+    if (!historyUserId) return;
+    setTopUps([]);
+    loadTopUpHistory(true);
+    return () => { page.request += 1; };
+  }, [historyUserId, loadTopUpHistory]);
+
+  const handleHistoryScroll = useCallback(({ nativeEvent }) => {
+    const { contentSize, contentOffset, layoutMeasurement } = nativeEvent;
+    if (!historyError && contentSize.height - contentOffset.y - layoutMeasurement.height < 240) {
+      loadTopUpHistory();
+    }
+  }, [historyError, loadTopUpHistory]);
 
   useEffect(() => {
     let active = true;
@@ -250,7 +331,7 @@ export default function WalletTopUpScreen({ navigation }) {
           console.error("Verify-wallet-topup error:", error);
           showError(
             "Verification Failed",
-            "Open Transaction History to verify and confirm this top-up.",
+            "Use Top-up history below to verify and confirm this payment.",
           );
           return;
         }
@@ -331,9 +412,11 @@ export default function WalletTopUpScreen({ navigation }) {
       } catch (error) {
         console.error("Verification error:", error);
         showError("Verification Error", "Please contact support");
+      } finally {
+        loadTopUpHistory(true);
       }
     },
-    [currentReference, amount, superAgentName, showError, showSuccess],
+    [currentReference, amount, superAgentName, showError, showSuccess, loadTopUpHistory],
   );
 
   const handlePaymentClose = useCallback(() => {
@@ -341,10 +424,11 @@ export default function WalletTopUpScreen({ navigation }) {
     // Only notify if the user actually cancelled (not after a successful payment).
     if (!paymentCompletedRef.current) {
       showError("Payment Cancelled", "Top-up was not completed");
+      loadTopUpHistory(true);
     }
     paymentCompletedRef.current = false;
     setPaymentCompleted(false);
-  }, [showError]);
+  }, [showError, loadTopUpHistory]);
 
   const webPaystackConfig = useMemo(() => {
     if (Platform.OS !== "web" || !currentReference || !userEmail) {
@@ -534,6 +618,7 @@ export default function WalletTopUpScreen({ navigation }) {
         // `identity.superAgentId` from `user_profiles` and credits that owner.
         if (subAgentFundsSuperAgent) {
           setIsSuperAgentUser(false);
+          setHistoryUserId(user.id);
           setFundsSuperAgent(true);
           // With no owner there is nobody to name, so the name falls back to a
           // generic phrase rather than claiming a Super Agent exists. The
@@ -557,6 +642,7 @@ export default function WalletTopUpScreen({ navigation }) {
         // wallet for every demoted account.
         if (retainsWallet(user.id, wallet)) {
           setIsSuperAgentUser(false);
+          setHistoryUserId(user.id);
           setIsFormerSuperAgent(true);
           return;
         }
@@ -569,6 +655,7 @@ export default function WalletTopUpScreen({ navigation }) {
         return;
       }
       setIsSuperAgentUser(true);
+      setHistoryUserId(user.id);
 
       // Resolve the super agent's Paystack subaccount so wallet top-ups can be
       // routed to the Super Agent settlement account.
@@ -739,6 +826,8 @@ export default function WalletTopUpScreen({ navigation }) {
           contentContainerStyle={styles.scrollContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
+          onScroll={handleHistoryScroll}
+          scrollEventThrottle={32}
         >
           <View dataSet={{ desktopSpan: "true" }} style={styles.header}>
             <TouchableOpacity
@@ -957,6 +1046,53 @@ export default function WalletTopUpScreen({ navigation }) {
               </Text>
             )}
           </View>
+          {historyUserId && (
+            <View dataSet={{ desktopSpan: "true" }} style={styles.topUpHistory}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>Top-up history</Text>
+              {topUps.map((topUp) => {
+                const status = String(topUp.status || "").toLowerCase();
+                const [label, color] = topUpStatuses[status] ?? ["Unknown", "textMuted"];
+                return (
+                  <View key={topUp.id} style={styles.historyRow}>
+                    <View style={styles.historyRowHeader}>
+                      <View style={styles.historyRowDetails}>
+                        <Text style={styles.historyAmount}>Ghc {Number(topUp.amount).toFixed(2)}</Text>
+                        <Text style={styles.sectionCaption}>
+                          {topUpDate.format(new Date(topUp.created_at))}
+                          {topUp.isSubAgentTransaction ? ` · ${topUp.subAgentName}` : ""}
+                        </Text>
+                      </View>
+                      <Text style={[styles.historyStatus, { color: c[color] }]}>{label}</Text>
+                    </View>
+                    {topUp.reference && (
+                      <Text selectable style={styles.sectionCaption}>{topUp.reference}</Text>
+                    )}
+                    {topUp.agent_id === historyUserId && topUp.reference &&
+                      ["pending", "failed"].includes(status) && (
+                        <PaymentRecoveryAction
+                          reference={topUp.reference}
+                          kind="topup"
+                          onComplete={() => {
+                            loadTopUpHistory(true);
+                            fetchUserData();
+                          }}
+                        />
+                      )}
+                  </View>
+                );
+              })}
+              {historyLoading && <ActivityIndicator color={c.mint} />}
+              {historyError && (
+                <TouchableOpacity accessibilityRole="button" style={styles.historyRetry}
+                  onPress={() => loadTopUpHistory(historyError.reset)}>
+                  <Text style={styles.historyStatus}>Couldn’t load top-ups. Tap to retry.</Text>
+                </TouchableOpacity>
+              )}
+              {!historyLoading && !historyError && topUps.length === 0 && (
+                <Text style={styles.sectionCaption}>No wallet top-ups yet.</Text>
+              )}
+            </View>
+          )}
         </KeyboardAwareScrollView>
         {Platform.OS !== "web" && (
           <Modal
@@ -1093,6 +1229,16 @@ const useWalletTopUpStyles = (c, topInset = 0) => {
   const base = themedStyles(c);
   return StyleSheet.create({
     ...base,
+    topUpHistory: { marginTop: 12, gap: 10 },
+    historyRow: {
+      padding: 14, gap: 6, borderWidth: 1, borderColor: c.hairline,
+      borderRadius: 14, backgroundColor: c.surface,
+    },
+    historyRowHeader: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+    historyRowDetails: { flex: 1, gap: 3 },
+    historyAmount: { color: c.textPrimary, fontFamily: fonts.bodyBold, fontSize: 16 },
+    historyStatus: { color: c.mint, fontFamily: fonts.bodyBold, fontSize: 13 },
+    historyRetry: { minHeight: 44, justifyContent: "center" },
     safeArea: { flex: 1 },
     content: { flex: 1 },
     scrollContent: {

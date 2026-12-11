@@ -400,7 +400,7 @@ export default function DataScreen({ navigation, route }) {
 
           showError(
             "Payment Verification Failed",
-            [serverPayload?.error, "Open Transaction History to verify and confirm this payment."]
+            [serverPayload?.error, "Open Order History to verify and confirm this payment."]
               .filter(Boolean).join(" "),
           );
           return;
@@ -522,7 +522,7 @@ export default function DataScreen({ navigation, route }) {
         console.error("Payment verification error:", error);
         showError(
           "Payment Verification Failed",
-          "Open Transaction History to verify and confirm this payment.",
+          "Open Order History to verify and confirm this payment.",
         );
       }
     },
@@ -3057,7 +3057,7 @@ export default function DataScreen({ navigation, route }) {
                       });
                       showError(
                         "Payment Verification Failed",
-                        "Open Transaction History to verify and confirm this payment.",
+                        "Open Order History to verify and confirm this payment.",
                       );
                       return;
                     }
@@ -3173,7 +3173,7 @@ export default function DataScreen({ navigation, route }) {
                     console.error("Payment verification error:", error);
                     showError(
                       "Payment Verification Failed",
-                      "Open Transaction History to verify and confirm this payment.",
+                      "Open Order History to verify and confirm this payment.",
                     );
                   }
                 } else if (message.type === "cancel") {

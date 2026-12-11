@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useTheme } from "../contexts/ThemeContext";
 import { useNotification } from "../contexts/NotificationContext";
@@ -59,69 +59,43 @@ export function PaymentRecoveryAction({ reference, kind, onComplete }) {
   </View>;
 }
 
-export default function PendingPayments({ refreshing, onComplete, includeTopups = true }) {
+export default function PendingPayments({ refreshing, onComplete }) {
   const { c } = useTheme();
   const [limit, setLimit] = useState(PAGE_SIZE);
   const [records, setRecords] = useState([]);
   const [hasMore, setHasMore] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [showReference, setShowReference] = useState(false);
-  const [enteredReference, setEnteredReference] = useState("");
-  const reference = enteredReference.trim();
-  const entryKind = /^ref_[A-Za-z0-9._=-]{4,96}$/.test(reference) ? "order"
-    : includeTopups && /^wt_[A-Za-z0-9._=-]{5,97}$/.test(reference) ? "topup" : null;
   useFocusEffect(useCallback(() => {
     let active = true;
     const load = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user || !active) return;
-      const [orders, topups] = await Promise.all([
-        supabase.from("mysti_payment_recovery").select("reference, kind, created_at")
-          .eq("user_id", user.id).eq("is_test", IS_TEST_ENV).eq("kind", "order")
-          .is("completed_at", null).order("created_at", { ascending: false }).limit(limit + 1),
-        includeTopups ? supabase.from("wallet_topups").select("reference, created_at, amount")
-          .eq("agent_id", user.id).in("status", ["pending", "failed"])
-          .order("created_at", { ascending: false }).limit(limit + 1) : { data: [] },
-      ]);
+      const { data, error } = await supabase.from("mysti_payment_recovery").select("reference, created_at")
+        .eq("user_id", user.id).eq("is_test", IS_TEST_ENV).eq("kind", "order")
+        .is("completed_at", null).order("created_at", { ascending: false }).limit(limit + 1);
       if (!active) return;
-      const rows = [...(orders.data ?? []), ...(topups.data ?? []).map((row) => ({ ...row, kind: "topup" }))]
-        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-      setFailed(Boolean(orders.error || topups.error));
+      const rows = data ?? [];
+      setFailed(Boolean(error));
       setHasMore(rows.length > limit);
       setRecords(rows.slice(0, limit));
     };
     load().catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
-  }, [includeTopups, limit, refreshing]));
+  }, [limit, refreshing]));
 
   return <>
-    {includeTopups && <View style={{ gap: 8, marginBottom: 8 }}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: showReference }}
-        onPress={() => setShowReference((open) => !open)} style={{ minHeight: 44, justifyContent: "center" }}>
-        <Text style={{ color: c.primary, fontWeight: "700" }}>Verify by payment reference</Text>
-      </Pressable>
-      {showReference && <>
-        <TextInput accessibilityLabel="Paystack payment reference" placeholder="Paystack payment reference"
-          placeholderTextColor={c.textMuted} autoCapitalize="none" autoCorrect={false} maxLength={110}
-          value={enteredReference} onChangeText={setEnteredReference}
-          style={{ color: c.textPrimary, borderColor: c.hairline, borderWidth: 1, borderRadius: 10, minHeight: 44, paddingHorizontal: 12 }} />
-        {entryKind
-          ? <PaymentRecoveryAction key={reference} reference={reference} kind={entryKind} onComplete={onComplete} />
-          : <Text style={{ color: c.textMuted }}>Enter the reference from your Paystack receipt.</Text>}
-      </>}
-    </View>}
     {failed && <Text style={{ color: c.textMuted }}>Some payments could not be loaded. Pull to refresh.</Text>}
-    {records.map((row) => <View key={row.kind + row.reference} style={{
+    {records.map((row) => <View key={row.reference} style={{
       padding: 12, marginBottom: 8, borderWidth: 1, borderColor: c.hairline,
       backgroundColor: c.surface, borderRadius: 12, gap: 4,
     }}>
       <Text style={{ color: c.textPrimary, fontWeight: "700" }}>
-        {row.kind === "topup" ? `Wallet top-up · Ghc ${Number(row.amount).toFixed(2)}` : "Data order"}
+        Data order
       </Text>
       <Text selectable style={{ color: c.textMuted }}>
         {new Date(row.created_at).toLocaleString("en-GH")} · {row.reference}
       </Text>
-      <PaymentRecoveryAction reference={row.reference} kind={row.kind} onComplete={() => {
+      <PaymentRecoveryAction reference={row.reference} kind="order" onComplete={() => {
         setRecords((previous) => previous.filter((item) => item.reference !== row.reference));
         onComplete?.();
       }} />

@@ -1236,7 +1236,7 @@ export default function HistoryScreen({ navigation }) {
           console.error("Error loading more history:", error);
           showError(
             "Could not load more",
-            "Something went wrong loading older transactions. Pull down to retry.",
+            "Something went wrong loading older orders. Pull down to retry.",
           );
         })
         .finally(() => setLoadingMore(false));
@@ -1827,7 +1827,7 @@ export default function HistoryScreen({ navigation }) {
               </TouchableOpacity>
               <View style={s.headerTextWrap}>
                 <Text style={s.headerEyebrow}>Statement</Text>
-                <Text style={s.headerTitle}>Transaction History</Text>
+                <Text style={s.headerTitle}>Order History</Text>
               </View>
             </View>
             <PendingPayments refreshing={refreshing} onComplete={onRefresh} />
@@ -1878,7 +1878,7 @@ export default function HistoryScreen({ navigation }) {
                   color={c.mint}
                   style={s.loadingSpinner}
                 />
-                <Text style={s.loadingText}>Loading your transactions…</Text>
+                <Text style={s.loadingText}>Loading your orders…</Text>
               </View>
             ) : null}
           </>
@@ -1887,7 +1887,7 @@ export default function HistoryScreen({ navigation }) {
           loading ? null : (
             <EmptyState
               icon="receipt-outline"
-              title="Nothing on the statement yet"
+              title="No orders yet"
               message={
                 isSuperAgentUser
                   ? "Orders your sub-agents place — whether they pay by card or from a wallet balance — land here, along with every settlement split."
@@ -1911,9 +1911,9 @@ export default function HistoryScreen({ navigation }) {
                   onPress={loadMore}
                   activeOpacity={0.85}
                   accessibilityRole="button"
-                  accessibilityLabel="Load older transactions"
+                  accessibilityLabel="Load older orders"
                 >
-                  <Text style={s.loadMoreText}>Load older transactions</Text>
+                  <Text style={s.loadMoreText}>Load older orders</Text>
                   <Ionicons
                     name="chevron-down"
                     size={15}
@@ -1922,7 +1922,7 @@ export default function HistoryScreen({ navigation }) {
                 </TouchableOpacity>
               ) : (
                 <Text style={s.footerText}>
-                  Showing all {transactions.length} transaction
+                  Showing all {transactions.length} order
                   {transactions.length === 1 ? "" : "s"}
                 </Text>
               )}

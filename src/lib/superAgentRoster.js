@@ -438,23 +438,26 @@ export const fetchSubAgentTopups = async ({
   const paged =
     Number.isInteger(from) && Number.isInteger(to) && to >= from;
 
-  const rows = paged
-    ? (
-        await supabase
-          .from("wallet_topups")
-          .select("*")
-          .or(`wallet_owner_id.eq.${userId},agent_id.eq.${userId}`)
-          .order("created_at", { ascending: false })
-          .range(from, to)
-      ).data || []
-    : await walkAll((pageFrom, pageTo) =>
-        supabase
-          .from("wallet_topups")
-          .select("*", { count: "exact" })
-          .or(`wallet_owner_id.eq.${userId},agent_id.eq.${userId}`)
-          .order("created_at", { ascending: false })
-          .range(pageFrom, pageTo),
-      );
+  if (paged) {
+    const { data, error } = await supabase
+      .from("wallet_topups")
+      .select("*")
+      .or(`wallet_owner_id.eq.${userId},agent_id.eq.${userId}`)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to);
+    if (error) throw error;
+    return Number.isFinite(limit) && limit > 0 ? data.slice(0, limit) : data;
+  }
+
+  const rows = await walkAll((pageFrom, pageTo) =>
+    supabase
+      .from("wallet_topups")
+      .select("*", { count: "exact" })
+      .or(`wallet_owner_id.eq.${userId},agent_id.eq.${userId}`)
+      .order("created_at", { ascending: false })
+      .range(pageFrom, pageTo),
+  );
 
   return Number.isFinite(limit) && limit > 0 ? rows.slice(0, limit) : rows;
 };
@@ -529,6 +532,7 @@ export const fetchNamedTopups = async ({
       to,
     });
   } catch (error) {
+    if (Number.isInteger(from) && Number.isInteger(to)) throw error;
     console.error("Failed to load wallet top-ups:", error);
     if (typeof onWarning === "function") {
       onWarning(
