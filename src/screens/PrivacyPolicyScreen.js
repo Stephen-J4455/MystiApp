@@ -12,6 +12,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { fonts } from "../components/theme";
 import { ThemedScreen, themedStyles } from "../components/ui";
 import { useTheme } from "../contexts/ThemeContext";
+import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 
 export default function PrivacyPolicyScreen({ navigation }) {
   const theme = useTheme();
@@ -19,6 +20,7 @@ export default function PrivacyPolicyScreen({ navigation }) {
   // The floating back button is absolutely positioned, so it must clear the
   // Android status bar itself. iOS already spaces this, so Android-only.
   const insets = useSafeAreaInsets();
+  const dockPadding = useDockBottomPadding(40);
   const backTop = Platform.OS === "android" ? insets.top + 10 : 50;
   const styles = usePrivacyStyles(c);
   // ThemedScreen already renders a scheme-aware StatusBar; this screen must
@@ -40,7 +42,7 @@ export default function PrivacyPolicyScreen({ navigation }) {
       <ScrollView
         dataSet={{ desktopPage: "reading" }}
         style={styles.content}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={{ paddingBottom: dockPadding }}
         showsVerticalScrollIndicator={false}
       >
         <View dataSet={{ desktopSpan: "true" }} style={styles.contentHeader}>
@@ -153,9 +155,6 @@ const usePrivacyStyles = (c) => {
     content: {
       flex: 1,
       paddingHorizontal: 20,
-    },
-    scrollContent: {
-      paddingBottom: 40,
     },
     lastUpdated: {
       fontFamily: fonts.body,

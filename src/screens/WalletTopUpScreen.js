@@ -27,6 +27,7 @@ import { fetchNamedTopups } from "../lib/superAgentRoster";
 import { PaymentRecoveryAction } from "../components/PaymentRecovery";
 import { WebView } from "react-native-webview";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
+import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { ThemedScreen, themedStyles } from "../components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../contexts/ThemeContext";
@@ -162,6 +163,7 @@ export default function WalletTopUpScreen({ navigation }) {
   const c = theme.c;
   // Edge-to-edge on Android with no navigator header - see ProfileScreen.
   const insets = useSafeAreaInsets();
+  const dockPadding = useDockBottomPadding(36);
   const topInset = Platform.OS === "android" ? insets.top : 0;
   const styles = useWalletTopUpStyles(c, topInset);
   const [amount, setAmount] = useState("");
@@ -823,7 +825,7 @@ export default function WalletTopUpScreen({ navigation }) {
       <View style={styles.safeArea}>
         <KeyboardAwareScrollView dataSet={{ desktopPage: "split" }}
           style={styles.content}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: dockPadding }]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           onScroll={handleHistoryScroll}
@@ -1244,7 +1246,6 @@ const useWalletTopUpStyles = (c, topInset = 0) => {
     scrollContent: {
       paddingHorizontal: 20,
       paddingTop: 16 + topInset,
-      paddingBottom: 36,
     },
 
     header: {
