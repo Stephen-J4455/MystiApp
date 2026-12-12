@@ -517,20 +517,32 @@ export const fetchNamedTopups = async ({
   from,
   to,
   onWarning,
+  includeRosterTopups = false,
 } = {}) => {
   const userId = superAgentId || (await getCurrentUserId());
   if (!userId) return [];
 
-  const nameForAgent = await getRosterNameMap(userId);
+  const nameForAgent = includeRosterTopups
+    ? new Map((await fetchSubAgentRoster(userId)).map((agent) => [
+      agent.id, agent.full_name?.trim() || agent.business_name?.trim() || "Sub-agent",
+    ]))
+    : await getRosterNameMap(userId);
 
   let rows;
   try {
-    rows = await fetchSubAgentTopups({
-      superAgentId: userId,
-      limit,
-      from,
-      to,
-    });
+    if (includeRosterTopups) {
+      const agentIds = [userId, ...nameForAgent.keys()];
+      const { data, error } = await supabase.from("wallet_topups")
+        .select("id, agent_id, funder_user_id, amount, status, reference, created_at")
+        .in("agent_id", agentIds)
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(from, to);
+      if (error) throw error;
+      rows = data;
+    } else {
+      rows = await fetchSubAgentTopups({ superAgentId: userId, limit, from, to });
+    }
   } catch (error) {
     if (Number.isInteger(from) && Number.isInteger(to)) throw error;
     console.error("Failed to load wallet top-ups:", error);
@@ -544,7 +556,7 @@ export const fetchNamedTopups = async ({
   }
 
   const named = (rows || []).map((topup) => {
-    const payerId = topup.funder_user_id || topup.agent_id;
+    const payerId = includeRosterTopups ? topup.agent_id : topup.funder_user_id || topup.agent_id;
     return {
       ...topup,
       orderType: "topup",

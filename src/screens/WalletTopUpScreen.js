@@ -23,8 +23,8 @@ import { useNotification } from "../contexts/NotificationContext";
 import { fonts } from "../components/theme";
 import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
 import { retainsWallet } from "../lib/superAgent";
-import { fetchNamedTopups } from "../lib/superAgentRoster";
 import { PaymentRecoveryAction } from "../components/PaymentRecovery";
+import { fetchNamedTopups } from "../lib/superAgentRoster";
 import { WebView } from "react-native-webview";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
@@ -218,7 +218,7 @@ export default function WalletTopUpScreen({ navigation }) {
       let rows;
       if (isSuperAgentUser) {
         rows = await fetchNamedTopups({
-          superAgentId: historyUserId, from: offset, to: offset + TOP_UP_PAGE_SIZE,
+          superAgentId: historyUserId, includeRosterTopups: true, from: offset, to: offset + TOP_UP_PAGE_SIZE,
         });
       } else {
         const { data, error } = await supabase.from("wallet_topups")
@@ -1059,9 +1059,9 @@ export default function WalletTopUpScreen({ navigation }) {
                     <View style={styles.historyRowHeader}>
                       <View style={styles.historyRowDetails}>
                         <Text style={styles.historyAmount}>Ghc {Number(topUp.amount).toFixed(2)}</Text>
+                        {topUp.isSubAgentTransaction && <Text style={styles.sectionCaption}>{topUp.subAgentName}</Text>}
                         <Text style={styles.sectionCaption}>
                           {topUpDate.format(new Date(topUp.created_at))}
-                          {topUp.isSubAgentTransaction ? ` · ${topUp.subAgentName}` : ""}
                         </Text>
                       </View>
                       <Text style={[styles.historyStatus, { color: c[color] }]}>{label}</Text>
