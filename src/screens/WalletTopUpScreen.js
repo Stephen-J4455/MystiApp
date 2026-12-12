@@ -21,7 +21,7 @@ import { supabase, getPaystackPublicKey } from "../lib/supabase";
 import { removeChannelSafe, uniqueTopic } from "../lib/realtime";
 import { useNotification } from "../contexts/NotificationContext";
 import { fonts } from "../components/theme";
-import { getEdgeFunctionName } from "../lib/env";
+import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
 import { retainsWallet } from "../lib/superAgent";
 import { fetchNamedTopups } from "../lib/superAgentRoster";
 import { PaymentRecoveryAction } from "../components/PaymentRecovery";
@@ -772,7 +772,7 @@ export default function WalletTopUpScreen({ navigation }) {
       );
       const grossAmount = Number((numericAmount + chargeFee).toFixed(2));
 
-      const reference = `wt_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const reference = `wt_${IS_TEST_ENV ? "test" : "live"}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 
       const { error: insertError } = await supabase
         .from("wallet_topups")
@@ -1070,10 +1070,15 @@ export default function WalletTopUpScreen({ navigation }) {
                       <Text selectable style={styles.sectionCaption}>{topUp.reference}</Text>
                     )}
                     {topUp.agent_id === historyUserId && topUp.reference &&
-                      ["pending", "failed"].includes(status) && (
+                      status === "pending" && (
                         <PaymentRecoveryAction
                           reference={topUp.reference}
                           kind="topup"
+                          onFailed={() => {
+                            setTopUps((current) => current.map((row) =>
+                              row.id === topUp.id ? { ...row, status: "failed" } : row));
+                            loadTopUpHistory(true);
+                          }}
                           onComplete={() => {
                             loadTopUpHistory(true);
                             fetchUserData();

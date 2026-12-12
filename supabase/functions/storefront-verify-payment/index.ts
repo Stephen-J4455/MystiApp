@@ -52,6 +52,7 @@ async function recoverAppPayment(reference: string, suffix: string) {
   });
   if (response.status === 404) return json("ignored");
   const result = await response.json().catch(() => null);
+  if (result?.failed === true) return json("failed");
   return response.ok && result?.success === true
     ? json("confirmed")
     : json("payment_unavailable", 503);
@@ -175,6 +176,13 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
   }
   if (!response.ok || verification?.status !== true) throw new Error("Paystack verification unavailable");
   const transaction = verification.data;
+  if (["failed", "abandoned"].includes(transaction?.status) &&
+      transaction.reference === reference && transaction.currency === "GHS" &&
+      transaction.domain === (isTest ? "test" : "live") &&
+      transaction.customer?.email?.toLowerCase() === payment.email) {
+    const result = await database<string>("rpc/mysti_store_fail_payment", { p_reference: reference });
+    return json(result, 200, payment.slug);
+  }
   if (transaction?.status !== "success") return json(asDisplayed(payment), webhook ? 503 : 200, payment.slug);
   const transactionId = String(transaction.id ?? "");
   const chargeTotal = payment.amount + payment.checkout_charge_pesewas;

@@ -1326,7 +1326,7 @@ Deno.serve(async (req) => {
         return json({ error: "This order is no longer queued. Refresh the order before trying again." }, 409);
       }
       if (!verification.ok || !["awaiting_payment", "dispatching", "sent_to_provider", "provider_review",
-        "queued", "test_paid", "unpaid", "cancelled", "refunded"].includes(result)) {
+        "queued", "test_paid", "unpaid", "cancelled", "refunded", "failed"].includes(result)) {
         return json({ error: "The storefront verifier is unavailable. Try again shortly." }, 502);
       }
 

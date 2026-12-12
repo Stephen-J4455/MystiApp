@@ -371,7 +371,10 @@ Deno.serve(async (req) => {
       );
     }
 
-    const { reference, action = "purchase" } = request;
+    const { reference } = request;
+    const manualVerification = !internal && !staffRecovery &&
+      (request.action === "verify" || request.action === "recover");
+    const action = request.action === "verify" ? "recover" : request.action ?? "purchase";
     const reply = (body: Record<string, unknown>, status = 200) => new Response(JSON.stringify(body), {
       status, headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
@@ -446,11 +449,16 @@ Deno.serve(async (req) => {
     // TEST_PAYSTACK_SECRET_KEY and the unsuffixed function uses the live one.
     const paystackKeys = resolvePaystackKeys(req);
     const paystackSecret = paystackKeys.secret;
+    const referenceEnvironment = /^wt_(test|live)_/.exec(reference)?.[1];
+    if (referenceEnvironment && referenceEnvironment !== (paystackKeys.isTest ? "test" : "live")) {
+      return reply({ error: "This top-up belongs to a different payment environment" }, 409);
+    }
     const { data: existingTopup, error: topupError } = await supabaseAdmin
       .from("wallet_topups").select("*").eq("reference", reference).eq("agent_id", user.id).maybeSingle();
     if (topupError) throw topupError;
     if (!existingTopup) return reply({ error: "Wallet top-up unavailable" }, 404);
     if (existingTopup.status === "success") return reply({ success: true, already_processed: true });
+    if (existingTopup.status === "failed") return reply({ failed: true, error: "Wallet top-up payment failed" }, 409);
 
     const recovery = supabaseAdmin.from("mysti_payment_recovery");
     const { data: stored, error: recoveryError } = await recovery.select("proof")
@@ -474,13 +482,43 @@ Deno.serve(async (req) => {
       );
     }
 
-    const verifyResponse = stored?.proof ? null : await fetch(
+    const verifyAtPaystack = (secret: string) => fetch(
       `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-        headers: { Authorization: `Bearer ${paystackSecret}` },
+        headers: { Authorization: `Bearer ${secret}` },
         signal: AbortSignal.timeout(10_000),
       },
     );
+    const isReferenceNotFound = (response: Response | null, data: { status?: boolean; message?: string } | null) =>
+      data?.status === false && (response?.status === 404 ||
+        (response?.status === 400 && /^(transaction|reference)( reference)? not found\.?$/i.test(data.message ?? "")));
+    const verifyResponse = stored?.proof ? null : await verifyAtPaystack(paystackSecret!);
     const verifyData = stored?.proof ?? await verifyResponse?.json();
+    const transaction = verifyData?.data;
+    let referenceNotFound = isReferenceNotFound(verifyResponse, verifyData);
+    if (manualVerification && referenceNotFound && !referenceEnvironment && !stored) {
+      // Older references lack an environment prefix, so a miss can mean the
+      // payment belongs to the other key set. Never confirm it with that key.
+      const otherSecret = Deno.env.get(paystackKeys.isTest ? "PAYSTACK_SECRET_KEY" : "TEST_PAYSTACK_SECRET_KEY");
+      const otherResponse = otherSecret ? await verifyAtPaystack(otherSecret) : null;
+      referenceNotFound = isReferenceNotFound(otherResponse, await otherResponse?.json().catch(() => null) ?? null);
+    }
+    const paymentFailed = verifyResponse?.ok && verifyData.status === true &&
+        ["failed", "abandoned", "reversed"].includes(transaction?.status) &&
+        transaction.reference === reference &&
+        (!transaction.currency || transaction.currency === "GHS") &&
+        (!transaction.customer?.email || transaction.customer.email.toLowerCase() === user.email?.toLowerCase());
+    if (manualVerification && (paymentFailed || referenceNotFound)) {
+      const { error: registerError } = await recovery.upsert({
+        reference, user_id: user.id, kind: "topup", is_test: paystackKeys.isTest,
+      }, { onConflict: "reference", ignoreDuplicates: true });
+      if (registerError) throw registerError;
+      const { data: failed, error } = await supabaseAdmin.rpc("mysti_fail_app_payment", {
+        p_reference: reference, p_user: user.id, p_test: paystackKeys.isTest, p_kind: "topup",
+      });
+      if (error) throw error;
+      if (failed) return reply({ failed: true, error: "Wallet top-up payment failed" }, 409);
+      return reply({ error: "Payment status changed. Refresh your wallet history." }, 409);
+    }
     if (verifyResponse?.ok === false || verifyData?.status !== true ||
         verifyData.data?.status !== "success" || verifyData.data.reference !== reference ||
         verifyData.data.currency !== "GHS" || !user.email ||

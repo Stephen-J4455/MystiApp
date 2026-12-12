@@ -10,23 +10,29 @@ import { PrimaryButton } from "./ui";
 
 const PAGE_SIZE = 25;
 
-export function PaymentRecoveryAction({ reference, kind, onComplete }) {
+export function PaymentRecoveryAction({ reference, kind, onComplete, onFailed }) {
   const { c } = useTheme();
   const { showError, showSuccess } = useNotification();
   const [busy, setBusy] = useState(false);
   const [complete, setComplete] = useState(false);
+  const [paymentFailed, setPaymentFailed] = useState(false);
   const working = useRef(false);
   const verify = async () => {
-    if (working.current || complete) return;
+    if (working.current || complete || paymentFailed) return;
     working.current = true;
     setBusy(true);
     try {
       const { data, error } = await supabase.functions.invoke(
         getEdgeFunctionName(kind === "topup" ? "verify-wallet-topup" : "verify-payment"),
-        { body: { reference, action: "recover" } },
+        { body: { reference, action: "verify" } },
       );
       if (error) {
         const details = await error.context?.clone().json().catch(() => null);
+        if (details?.failed) {
+          setPaymentFailed(true);
+          onFailed?.();
+          return;
+        }
         throw new Error(details?.error || "Please try again.");
       }
       if (data?.success) {
@@ -47,6 +53,7 @@ export function PaymentRecoveryAction({ reference, kind, onComplete }) {
       setBusy(false);
     }
   };
+  if (paymentFailed) return <Text style={{ color: c.textPrimary }}>Payment failed</Text>;
   if (complete) return <Text style={{ color: c.textPrimary }}>Payment confirmed</Text>;
   if (kind === "topup") return (
     <View style={{
@@ -85,7 +92,7 @@ export default function PendingPayments({ refreshing, onComplete }) {
     const load = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user || !active) return;
-      const { data, error } = await supabase.from("mysti_payment_recovery").select("reference, created_at")
+      const { data, error } = await supabase.from("mysti_payment_recovery").select("reference, created_at, failed_at")
         .eq("user_id", user.id).eq("is_test", IS_TEST_ENV).eq("kind", "order")
         .is("completed_at", null).order("created_at", { ascending: false }).limit(limit + 1);
       if (!active) return;
@@ -110,10 +117,10 @@ export default function PendingPayments({ refreshing, onComplete }) {
       <Text selectable style={{ color: c.textMuted }}>
         {new Date(row.created_at).toLocaleString("en-GH")} · {row.reference}
       </Text>
-      <PaymentRecoveryAction reference={row.reference} kind="order" onComplete={() => {
+      {row.failed_at ? <Text style={{ color: c.textPrimary }}>Payment failed</Text> : <PaymentRecoveryAction reference={row.reference} kind="order" onComplete={() => {
         setRecords((previous) => previous.filter((item) => item.reference !== row.reference));
         onComplete?.();
-      }} />
+      }} />}
     </View>)}
     {hasMore && <Pressable accessibilityRole="button" onPress={() => setLimit((count) => count + PAGE_SIZE)}
       style={{ minHeight: 44, justifyContent: "center" }}>

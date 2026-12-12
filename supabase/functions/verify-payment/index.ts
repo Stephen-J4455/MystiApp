@@ -624,7 +624,8 @@ Deno.serve(async (req) => {
     });
     if (identity.profileMissing) return reply({ error: "Account profile required" }, 403);
 
-    const action = request.action ?? "purchase";
+    const manualVerification = request.action === "verify";
+    const action = manualVerification ? "recover" : request.action ?? "purchase";
     const isTest = resolvePaystackKeys(req).isTest;
     const recoverOrder = async (order: { id: number; status: string; jehuca_order_id?: string }, agent: boolean) => {
       if (!["recover", "confirm"].includes(action) || isTest ||
@@ -668,11 +669,12 @@ Deno.serve(async (req) => {
         }, { onConflict: "reference", ignoreDuplicates: true });
         if (error) throw error;
       }
-      const { data, error } = await recovery.select("checkout, proof, completed_at")
+      const { data, error } = await recovery.select("checkout, proof, completed_at, failed_at")
         .eq("reference", request.reference).eq("user_id", user.id).eq("is_test", isTest).eq("kind", "order").maybeSingle();
       if (error) throw error;
       if (!data) return reply({ error: "Payment unavailable" }, 404);
       payment = data;
+      if (payment.failed_at) return reply({ failed: true, error: "Payment failed" }, 409);
       if (action === "register") {
         return payment.completed_at || JSON.stringify(payment.checkout) === "{}"
           ? reply({ error: "Checkout reference already used" }, 409) : reply({ success: true });
@@ -1539,6 +1541,23 @@ Deno.serve(async (req) => {
     );
 
     const verifyData = payment?.proof ?? await verifyResponse?.json();
+    const transaction = verifyData?.data;
+    const referenceNotFound = verifyData?.status === false &&
+      (verifyResponse?.status === 404 ||
+        (verifyResponse?.status === 400 && /^(transaction|reference)( reference)? not found\.?$/i.test(verifyData.message ?? "")));
+    const paymentFailed = verifyResponse?.ok && verifyData.status === true &&
+        ["failed", "abandoned", "reversed"].includes(transaction?.status) &&
+        transaction.reference === reference &&
+        (!transaction.currency || transaction.currency === "GHS") &&
+        (!transaction.customer?.email || transaction.customer.email.toLowerCase() === user.email?.toLowerCase());
+    if (manualVerification && (paymentFailed || referenceNotFound)) {
+      const { data: failed, error } = await supabaseAdmin.rpc("mysti_fail_app_payment", {
+        p_reference: reference, p_user: user.id, p_test: isTest, p_kind: "order",
+      });
+      if (error) throw error;
+      if (failed) return reply({ failed: true, error: "Payment failed" }, 409);
+      return reply({ error: "Payment status changed. Refresh your order history." }, 409);
+    }
 
     if (
       verifyResponse?.ok === false ||
