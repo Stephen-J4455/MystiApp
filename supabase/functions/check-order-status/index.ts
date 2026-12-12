@@ -906,6 +906,19 @@ Deno.serve(async (req) => {
 
     const url = new URL(req.url);
     const body = await req.json().catch(() => ({}));
+    if (body?.recoveryCheck === true) {
+      const headers = { ...corsHeaders, "Cache-Control": "no-store" };
+      if (identity.profileMissing || !identityIsAdmin(identity)) return Response.json({}, { status: 403, headers });
+      const ref = String(body.reference || "").trim();
+      if (!/^[a-zA-Z0-9_-]{1,150}$/.test(ref) || !["bisdel", "jehuca"].includes(body.provider)) {
+        return Response.json({}, { status: 400, headers });
+      }
+      const result = await fetchProviderStatus(body.provider, ref);
+      const payload = result.data?.payload;
+      const row = body.provider === "bisdel" ? result.data?.data : Array.isArray(payload) ? payload[0] : payload;
+      if (result.failed || !isRealStatus(result.status)) return Response.json({}, { status: 422, headers });
+      return Response.json({ status: result.status, phone: row?.recipient ?? row?.phone ?? row?.packages?.[0]?.phone ?? null }, { headers });
+    }
     if (body?.refreshRecent === true) {
       const headers = { ...corsHeaders, "Cache-Control": "no-store" };
       if (identity.profileMissing) return Response.json({ success: false }, { status: 403, headers });

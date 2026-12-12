@@ -946,8 +946,8 @@ Deno.serve((req) =>
       if (!accepted) {
         const reason = providerName === "bisdel" && providerData?.code === "LOW_FLOAT_PAUSED"
           ? "insufficient_api_balance"
-          : providerResponse.status >= 500 || (providerResponse.ok &&
-              providerData?.status !== (providerName === "bisdel" ? "error" : false))
+          : providerResponse.status >= 500 ||
+              providerData?.status !== (providerName === "bisdel" ? "error" : false)
             ? "provider_outcome_unknown"
             : "provider_rejected";
         await admin
@@ -1031,6 +1031,14 @@ Deno.serve((req) =>
             "accepted"
           );
 
+      if (jehucaOrderId) {
+        try {
+          const saved = await admin.rpc("mysti_dispatch_receipt", { p_channel: table, p_key: String(order.id), p_ref: String(jehucaOrderId) });
+          if (saved.error || !saved.data) console.warn("Dispatch receipt unavailable", order.id);
+        } catch {
+          console.warn("Dispatch receipt unavailable", String(order.id));
+        }
+      }
       if (!jehucaOrderId) {
         // The provider accepted the order (this branch is only reached when
         // `accepted` is true) but no id could be read. Persisting the status

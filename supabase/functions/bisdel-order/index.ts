@@ -292,7 +292,7 @@ Deno.serve(async (req) => {
     if (!accepted) {
       const reason = providerData?.code === "LOW_FLOAT_PAUSED"
         ? "insufficient_api_balance"
-        : providerResponse.status >= 500 || (providerResponse.ok && providerData?.status !== "error")
+        : providerResponse.status >= 500 || providerData?.status !== "error"
           ? "provider_outcome_unknown"
           : "provider_rejected";
       const { error: updateError } = await admin
@@ -341,6 +341,14 @@ Deno.serve(async (req) => {
         providerOrderId ||
         "",
     ).trim();
+    if (orderReference) {
+      try {
+        const saved = await admin.rpc("mysti_dispatch_receipt", { p_channel: table, p_key: String(order.id), p_ref: String(orderReference) });
+        if (saved.error || !saved.data) console.warn("Dispatch receipt unavailable", order.id);
+      } catch {
+        console.warn("Dispatch receipt unavailable", String(order.id));
+      }
+    }
     if (!orderReference) {
       console.error("[Bisdel order] Accepted response is missing its order ID", {
         order_id: order.id,

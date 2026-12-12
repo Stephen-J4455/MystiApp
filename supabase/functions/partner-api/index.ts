@@ -496,6 +496,13 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
     } catch {
       console.warn("Partner order requires provider reconciliation", purchase.order_id);
     }
+    if (providerOrderId) {
+      try {
+        await database("rpc/mysti_dispatch_receipt", { method: "POST", body: JSON.stringify({ p_channel: "mysti_partner_orders", p_key: purchase.order_id, p_ref: String(providerOrderId) }) });
+      } catch {
+        console.warn("Dispatch receipt unavailable", purchase.order_id);
+      }
+    }
     await database(`${query}&status=eq.dispatching`, {
       method: "PATCH", body: JSON.stringify({
         status: providerOrderId ? "submitted" : "provider_review", provider_order_id: providerOrderId,

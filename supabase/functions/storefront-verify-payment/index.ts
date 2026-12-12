@@ -143,6 +143,13 @@ async function submitClaimed(payment: Payment) {
     console.error("Storefront provider outcome unknown:", payment.reference, error instanceof Error ? error.message : "Unknown error");
   }
   try {
+    if (outcome.orderId) {
+      try {
+        await database("rpc/mysti_dispatch_receipt", { p_channel: "mysti_store_payments", p_key: payment.reference, p_ref: String(outcome.orderId) });
+      } catch {
+        console.warn("Dispatch receipt unavailable", payment.reference);
+      }
+    }
     const result = outcome.queued
       ? await database<string>("rpc/mysti_store_queue_payment", { p_reference: payment.reference })
       : await database<string>("rpc/mysti_store_finish_payment", {

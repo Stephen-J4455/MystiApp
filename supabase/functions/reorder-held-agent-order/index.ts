@@ -165,7 +165,7 @@ const resolveIdentity = async (clients: SupabaseClients): Promise<Identity> => {
     .from("user_profiles")
     .select("id, role, super_agent_id, full_name")
     .eq("id", user.id)
-    .maybeSingle();
+    .maybeSingle<{ role: string; super_agent_id: string | null; full_name: string | null }>();
 
   const profileMissing = !profile;
 
@@ -327,7 +327,7 @@ Deno.serve(async (req) => {
         identity.id,
       );
     }
-    if (!identityIsSuperAgent(identity)) {
+    if (identity.profileMissing || !identityIsSuperAgent(identity)) {
       return respond({ error: "Super Agent role required" }, 403);
     }
 
@@ -581,7 +581,7 @@ Deno.serve(async (req) => {
       amount: Number(order.base_amount || 0),
     });
     const { data: debit, error: debitError } = await admin.rpc(
-      "debit_super_agent_wallet",
+      "mysti_claim_held_dispatch",
       {
         p_super_agent_id: user.id,
         p_amount: Number(order.base_amount || 0),
@@ -656,17 +656,19 @@ Deno.serve(async (req) => {
         : providerData?.status,
       message: providerData?.message,
     });
-    const outcomeUnknown = providerName === "bisdel" && !accepted &&
-      (providerResponse.status >= 500 ||
-        (providerResponse.ok && providerData?.status !== "error"));
+    const outcomeUnknown = !accepted && (providerResponse.status >= 500 ||
+      providerData?.status !== (providerName === "bisdel" ? "error" : false));
+    if (outcomeUnknown) return respond({ needs_reconciliation: true, status: "processing" }, 202);
     if (!accepted && !outcomeUnknown) {
-      await admin.rpc("credit_super_agent_wallet", {
+      const refund = await admin.rpc("credit_super_agent_wallet", {
         p_super_agent_id: user.id,
         p_amount: Number(order.base_amount || 0),
         p_reference: `wallet-refund-${order.id}`,
         p_reason: "held_agent_order_provider_failed",
         p_metadata: { order_id: order.id },
       });
+      if (!refund.error && refund.data?.success) await admin.from("agent_orders")
+        .update({ status: "held", provider_deferred_reason: "provider_rejected" }).eq("id", order.id);
       return respond(
         {
           error: providerName === "bisdel"
@@ -698,6 +700,14 @@ Deno.serve(async (req) => {
     const providerStatusColumn = providerName === "bisdel"
       ? "bisdel_order_status"
       : "jehuca_order_status";
+    if (providerOrderId && accepted) {
+      try {
+        const saved = await admin.rpc("mysti_dispatch_receipt", { p_channel: "agent_orders", p_key: String(order.id), p_ref: String(providerOrderId) });
+        if (saved.error || !saved.data) console.warn("Dispatch receipt unavailable", order.id);
+      } catch {
+        console.warn("Dispatch receipt unavailable", String(order.id));
+      }
+    }
     const { error: orderUpdateError } = await admin
       .from("agent_orders")
       .update({
@@ -717,6 +727,7 @@ Deno.serve(async (req) => {
         provider_order_id: rawProviderOrderId == null
           ? null
           : String(rawProviderOrderId),
+        provider_deferred_reason: providerOrderId ? null : "provider_response_missing_order_id",
         ...(providerName === "bisdel" && !providerOrderId
           ? {
               provider_deferred_reason: outcomeUnknown
