@@ -81,9 +81,14 @@ export const resolveOrderStatus = (order, { rules = {}, audience = "customer" } 
 
 export function resolveStorefrontOrderStatus(order, rules = {}) {
   const source = rules[`storefront:${order.provider_name}`];
-  if (order.status === "test_paid") return order.status;
+  if (["awaiting_payment", "test_paid", "queued", "unpaid", "cancelled", "refunded"].includes(order.status)) {
+    return order.status;
+  }
   const reported = order.status === "sent_to_provider" && isRealStatus(order.provider_status);
   if (source === "provider" && reported) return order.provider_status;
+  if (source === "provider" && order.status === "sent_to_provider" && order.admin_status === "pending") {
+    return order.status;
+  }
   if (isRealStatus(order.admin_status)) return order.admin_status;
   if (order.status === "dispatching" &&
     Date.now() - Date.parse(order.payment_updated_at) > 120_000) {
@@ -94,6 +99,8 @@ export function resolveStorefrontOrderStatus(order, rules = {}) {
 
 const storefrontStatusLabels = {
   awaiting_payment: "Awaiting payment",
+  queued: "Awaiting delivery",
+  unpaid: "Unpaid",
   dispatching: "Processing",
   sent_to_provider: "Processing",
   provider_review: "Processing",

@@ -1277,7 +1277,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (action === "verifyStorefrontPayment") {
+    if (["verifyStorefrontPayment", "resendStorefrontOrder", "resolveStorefrontOrder"].includes(action)) {
       if (!isAdmin || identity.profileMissing)
         return json({ error: "Administrator access required" }, 403);
 
@@ -1287,6 +1287,13 @@ Deno.serve(async (req) => {
       }
 
       const isTest = isTestRequest(req);
+      if (action === "resolveStorefrontOrder") {
+        const { data: result, error } = await admin.rpc("mysti_store_resolve_unsubmitted_order", {
+          p_order_id: orderId, p_test: isTest, p_action: body.decision,
+        });
+        if (error) return json({ error: error.message }, 409);
+        return json({ result, order: { id: orderId, status: result, admin_status: null } });
+      }
       const { data: payment, error: paymentError } = await admin
         .from("mysti_store_payments")
         .select("reference")
@@ -1305,20 +1312,27 @@ Deno.serve(async (req) => {
           Authorization: `Bearer ${serviceRoleKey}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ reference: payment.reference }),
+        body: JSON.stringify({
+          reference: payment.reference,
+          ...(action === "resendStorefrontOrder" ? { action: "resend" } : {}),
+        }),
         signal: AbortSignal.timeout(55_000),
       });
       const { result } = await verification.json().catch(() => ({}));
       if (result === "payment_mismatch") {
         return json({ error: "The Paystack transaction does not match this checkout." }, 409);
       }
-      if (!verification.ok || !["awaiting_payment", "dispatching", "sent_to_provider", "provider_review", "test_paid"].includes(result)) {
+      if (result === "order_changed") {
+        return json({ error: "This order is no longer queued. Refresh the order before trying again." }, 409);
+      }
+      if (!verification.ok || !["awaiting_payment", "dispatching", "sent_to_provider", "provider_review",
+        "queued", "test_paid", "unpaid", "cancelled", "refunded"].includes(result)) {
         return json({ error: "The storefront verifier is unavailable. Try again shortly." }, 502);
       }
 
       const { data: order, error: orderError } = await admin
         .from("mysti_store_orders")
-        .select("id, status, payment_updated_at, provider_order_id")
+        .select("id, status, admin_status, payment_updated_at, provider_order_id, provider_status")
         .eq("id", orderId)
         .single();
       if (orderError) throw orderError;

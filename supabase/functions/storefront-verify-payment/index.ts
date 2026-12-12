@@ -1,4 +1,4 @@
-type Package = { provider: "jehuca" | "bisdel"; id: string; network: string; type: string; size: number };
+type Package = { provider: "jehuca" | "bisdel"; id: string; network: string; type: string; size: number; cost: number };
 type Payment = {
   reference: string; amount: number; email: string; phone: string; slug: string;
   is_test: boolean; status: string; updated_at: string; package: Package;
@@ -59,7 +59,7 @@ async function recoverAppPayment(reference: string, suffix: string) {
 
 async function withReceipt(response: Response, reference: string) {
   const outcome = await response.json();
-  if (!["dispatching", "sent_to_provider", "provider_review", "test_paid"].includes(outcome.result)) {
+  if (!["dispatching", "sent_to_provider", "provider_review", "queued", "test_paid"].includes(outcome.result)) {
     return Response.json(outcome, { status: response.status, headers: response.headers });
   }
   const orderId = reference.slice(-36);
@@ -77,11 +77,24 @@ async function withReceipt(response: Response, reference: string) {
   }, { status: response.status, headers: response.headers });
 }
 
-async function dispatch(payment: Payment): Promise<string | null> {
+async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: boolean }> {
   const pkg = payment.package;
   const bisdel = pkg.provider === "bisdel";
   const key = bisdel ? readSecret("TELCOGH_API_KEY") || readSecret("BISDEL_DB") : readSecret("JEHUCA_API_KEY");
-  if (!key) return null;
+  if (!key) return { queued: true };
+
+  if (!bisdel) {
+    const response = await fetch("https://backend.jehucale-business.com/api/balance", {
+      headers: { "X-API-Key": key, Accept: "application/json" },
+      signal: AbortSignal.timeout(8_000),
+    }).catch(() => null);
+    const data = response?.ok ? await response.json().catch(() => null) : null;
+    const candidates = [data?.balance, data?.available_balance, data?.wallet_balance, data?.data?.balance,
+      data?.data?.wallet_balance, data?.data?.data?.balance, data?.data?.data?.wallet_balance, data?.payload?.balance];
+    const balance = candidates.filter((value) => typeof value === "number" ||
+      (typeof value === "string" && value.trim())).map(Number).find(Number.isFinite);
+    if (balance === undefined || balance < pkg.cost / 100) return { queued: true };
+  }
 
   let body;
   if (bisdel) {
@@ -110,14 +123,35 @@ async function dispatch(payment: Payment): Promise<string | null> {
   const data = await response.json().catch(() => null);
   if (!response.ok || (bisdel ? data?.status !== "success" : data?.status !== true)) {
     console.warn("Storefront provider did not confirm acceptance:", payment.reference, pkg.provider, response.status);
-    return null;
+    return { queued: bisdel && data?.code === "LOW_FLOAT_PAUSED" };
   }
 
   const jehucaOrder = Array.isArray(data.payload) ? data.payload[0] : data.payload;
   const orderId = bisdel
     ? data.data?.order_id ?? data.data?.reference ?? data.data?.order_reference
     : jehucaOrder?.orderId ?? data.orderId ?? jehucaOrder?.id;
-  return typeof orderId === "number" || (typeof orderId === "string" && orderId.trim()) ? String(orderId) : null;
+  return typeof orderId === "number" || (typeof orderId === "string" && orderId.trim())
+    ? { orderId: String(orderId) } : {};
+}
+
+async function submitClaimed(payment: Payment) {
+  let outcome: Awaited<ReturnType<typeof dispatch>> = {};
+  try {
+    outcome = await dispatch(payment);
+  } catch (error) {
+    console.error("Storefront provider outcome unknown:", payment.reference, error instanceof Error ? error.message : "Unknown error");
+  }
+  try {
+    const result = outcome.queued
+      ? await database<string>("rpc/mysti_store_queue_payment", { p_reference: payment.reference })
+      : await database<string>("rpc/mysti_store_finish_payment", {
+        p_reference: payment.reference, p_provider_order_id: outcome.orderId ?? null,
+      });
+    return json(result, 200, payment.slug);
+  } catch (error) {
+    console.error("Storefront order requires reconciliation:", payment.reference, outcome.orderId, error);
+    return json("provider_review", 200, payment.slug);
+  }
 }
 
 async function verify(reference: string, secret: string, isTest: boolean, webhook: boolean) {
@@ -170,22 +204,7 @@ async function verify(reference: string, secret: string, isTest: boolean, webhoo
   }
   if (claimed.is_test) return json("test_paid", 200, payment.slug);
 
-  let providerOrderId: string | null = null;
-  try {
-    providerOrderId = await dispatch(claimed);
-  } catch (error) {
-    console.error("Storefront provider outcome unknown:", reference, error instanceof Error ? error.message : "Unknown error");
-  }
-  try {
-    const result = await database<string>("rpc/mysti_store_finish_payment", {
-      p_reference: reference, p_provider_order_id: providerOrderId,
-    });
-    return json(result, 200, payment.slug);
-  } catch (error) {
-    // Preserve the claim. A concurrent retry must never send this order again.
-    console.error("Storefront order requires reconciliation:", reference, providerOrderId, error instanceof Error ? error.message : "Unknown error");
-    return json("provider_review", 200, payment.slug);
-  }
+  return submitClaimed(claimed);
 }
 
 Deno.serve(async (request) => {
@@ -211,6 +230,12 @@ Deno.serve(async (request) => {
     if (typeof reference !== "string" || !referencePattern.test(reference) ||
         !reference.startsWith(`mysti-stf-${isTest ? "test" : "live"}-`)) {
       return webhook ? json("ignored") : json("invalid", 400);
+    }
+    if (!webhook && input?.action === "resend") {
+      const serviceKey = readSecret("SUPABASE_SERVICE_ROLE_KEY");
+      if (!serviceKey || request.headers.get("Authorization") !== `Bearer ${serviceKey}`) return json("forbidden", 403);
+      const [claimed] = await database<Payment[]>("rpc/mysti_store_retry_queued_payment", { p_reference: reference });
+      return claimed ? submitClaimed(claimed) : json("order_changed", 409);
     }
     const response = await verify(reference, secret, isTest, webhook);
     const authorizedReceipt = !webhook && typeof input.receipt === "string" &&
