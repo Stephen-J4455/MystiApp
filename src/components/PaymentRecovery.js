@@ -1,7 +1,6 @@
 import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
-import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../contexts/ThemeContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
@@ -43,6 +42,8 @@ export function PaymentRecoveryAction({ reference, kind, onComplete, onFailed })
             : "Your payment was recorded. Check order history for delivery status.";
         showSuccess("Payment confirmed", message);
         onComplete?.();
+      } else if (data?.pending) {
+        showError("Payment still pending", "Paystack is still processing this payment.");
       } else {
         showError("Payment not found yet", "If you were charged, check again shortly.");
       }
@@ -60,10 +61,6 @@ export function PaymentRecoveryAction({ reference, kind, onComplete, onFailed })
       gap: 8, paddingTop: 10, marginTop: 4,
       borderTopWidth: 1, borderTopColor: c.hairline,
     }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Ionicons name="time-outline" size={16} color={c.textMuted} />
-        <Text style={{ flex: 1, color: c.textSecondary }}>Awaiting payment verification</Text>
-      </View>
       <PrimaryButton title="Verify payment" icon="shield-checkmark-outline"
         loading={busy} onPress={verify} />
     </View>

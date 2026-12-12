@@ -47,6 +47,7 @@ import AdCreative from "../components/AdCreative";
 import {
   ADMIN_WHATSAPP,
   SUPPORT_WHATSAPP,
+  WHATSAPP_CHANNEL_URL,
   openWhatsApp,
 } from "../lib/whatsapp";
 
@@ -1337,6 +1338,10 @@ export default function HomeScreen({ navigation }) {
     onPress: () => navigation.navigate("Storefront"),
   };
 
+  const openWhatsAppChannel = () => Linking.openURL(WHATSAPP_CHANNEL_URL).catch(() => {
+    showError("Cannot Open WhatsApp", "Could not open the WhatsApp channel.");
+  });
+
   const quickActions = [
     {
       key: "history",
@@ -1520,6 +1525,13 @@ export default function HomeScreen({ navigation }) {
           tint: c.mint,
           onPress: () => navigation.navigate("Profile"),
         },
+    {
+      key: "whatsapp-channel",
+      icon: "logo-whatsapp",
+      label: "WhatsApp Channel",
+      tint: c.mint,
+      onPress: openWhatsAppChannel,
+    },
     {
       key: "admin",
       icon: "logo-whatsapp",
@@ -2012,6 +2024,17 @@ export default function HomeScreen({ navigation }) {
                 </TouchableOpacity>
               ))}
             </View>
+            {(Platform.OS !== "web" || !isSuperAgent) && (
+              <TouchableOpacity
+                accessibilityRole="link"
+                onPress={openWhatsAppChannel}
+                style={styles.whatsappChannelLink}
+              >
+                <Ionicons name="logo-whatsapp" size={20} color={c.mint} />
+                <Text style={styles.whatsappChannelLabel}>WhatsApp Channel</Text>
+                <Ionicons name="open-outline" size={16} color={c.textSecondary} />
+              </TouchableOpacity>
+            )}
           </Animated.View>
 
           {/* ---------- Business suite (super agents) ---------- */}
@@ -2786,6 +2809,25 @@ const buildStyles = (c) =>
     },
 
     /* ---------- Quick services ---------- */
+    whatsappChannelLink: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      minHeight: 48,
+      marginTop: 10,
+      marginHorizontal: 12,
+      paddingHorizontal: 12,
+      borderWidth: 1,
+      borderColor: c.hairline,
+      borderRadius: 12,
+      backgroundColor: c.surface,
+    },
+    whatsappChannelLabel: {
+      flex: 1,
+      color: c.textPrimary,
+      fontSize: 14,
+      fontWeight: "600",
+    },
     quickGrid: {
       flexDirection: "row",
       gap: 10,

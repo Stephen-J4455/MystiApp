@@ -500,7 +500,12 @@ Deno.serve(async (req) => {
       // payment belongs to the other key set. Never confirm it with that key.
       const otherSecret = Deno.env.get(paystackKeys.isTest ? "PAYSTACK_SECRET_KEY" : "TEST_PAYSTACK_SECRET_KEY");
       const otherResponse = otherSecret ? await verifyAtPaystack(otherSecret) : null;
-      referenceNotFound = isReferenceNotFound(otherResponse, await otherResponse?.json().catch(() => null) ?? null);
+      const otherData = await otherResponse?.json().catch(() => null);
+      if (otherResponse?.ok && otherData?.status === true && otherData.data?.reference === reference) {
+        return reply({ error: "This top-up belongs to a different payment environment" }, 409);
+      }
+      referenceNotFound = isReferenceNotFound(otherResponse, otherData ?? null);
+      if (!referenceNotFound) return reply({ error: "Paystack could not be reached to verify this top-up" }, 503);
     }
     const paymentFailed = verifyResponse?.ok && verifyData.status === true &&
         ["failed", "abandoned", "reversed"].includes(transaction?.status) &&
@@ -523,6 +528,13 @@ Deno.serve(async (req) => {
         verifyData.data?.status !== "success" || verifyData.data.reference !== reference ||
         verifyData.data.currency !== "GHS" || !user.email ||
         verifyData.data.customer?.email?.toLowerCase() !== user.email.toLowerCase()) {
+      if (manualVerification) {
+        if (verifyResponse?.ok && verifyData.status === true && transaction?.reference === reference &&
+            ["pending", "ongoing", "processing", "queued"].includes(transaction.status)) {
+          return reply({ found: false, pending: true });
+        }
+        return reply({ error: "Paystack did not return a matching payment for this top-up" }, 409);
+      }
       return action === "check" || action === "recover"
         ? reply({ found: false }) : reply({ error: "Payment verification failed" }, 400);
     }

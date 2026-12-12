@@ -1,6 +1,7 @@
 import { Linking } from "react-native";
 export const ADMIN_WHATSAPP = "233501703777";
 export const SUPPORT_WHATSAPP = "233501703777";
+export const WHATSAPP_CHANNEL_URL = "https://whatsapp.com/channel/0029VbEDJZr7YSdDTAHKgG3p";
 
 /**
  * Ghana's country code. Every number this app chats to is a local `0XX`/`XXX`
