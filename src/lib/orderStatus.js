@@ -74,7 +74,10 @@ export const resolveOrderStatus = (order, { rules = {}, audience = "customer" } 
   const internal = isRealStatus(order?.status) ? order.status.trim() : null;
   const provider = getProviderOrderStatus(order);
   const reported = isRealStatus(provider) ? provider.trim() : null;
-  if (["held", "refunded", "expired"].includes(internal?.toLowerCase())) return internal;
+  if (["held", "refunded", "expired", "cancelled"].includes(internal?.toLowerCase())) return internal;
+  // Older orders retained the provider's initial pending value after completion.
+  if (reported?.toLowerCase() === "pending" &&
+    ["completed", "delivered"].includes(internal?.toLowerCase())) return internal;
   if (source === "provider") return reported ?? internal;
   return internal;
 };
@@ -84,10 +87,10 @@ export function resolveStorefrontOrderStatus(order, rules = {}) {
   if (["awaiting_payment", "test_paid", "queued", "unpaid", "cancelled", "refunded"].includes(order.status)) {
     return order.status;
   }
-  const reported = order.status === "sent_to_provider" && isRealStatus(order.provider_status);
-  if (source === "provider" && reported) return order.provider_status;
-  if (source === "provider" && order.status === "sent_to_provider" && order.admin_status === "pending") {
-    return order.status;
+  if (order.status === "sent_to_provider") {
+    if (source === "provider" && isRealStatus(order.provider_status) &&
+      order.provider_status.trim().toLowerCase() !== "pending") return order.provider_status;
+    if (!isRealStatus(order.admin_status) || order.admin_status === "pending") return "processing";
   }
   if (isRealStatus(order.admin_status)) return order.admin_status;
   if (order.status === "dispatching" &&
