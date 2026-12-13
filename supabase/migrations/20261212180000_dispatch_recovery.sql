@@ -1,17 +1,17 @@
 begin;
 create schema if not exists mysti_order_private;
-create table mysti_order_private.dispatches(
+create table if not exists mysti_order_private.dispatches(
   id uuid primary key default gen_random_uuid(), channel text not null, key text not null,
   account text not null, phone text not null, package text, provider text not null,
   started timestamptz default now(), receipt text, decision text, reviewer uuid
 );
 alter table mysti_order_private.dispatches enable row level security;
 revoke all on mysti_order_private.dispatches from public,anon,authenticated;
-create unique index dispatch_open on mysti_order_private.dispatches(channel,key) where decision is null;
-create unique index dispatch_number on mysti_order_private.dispatches(account,phone) where decision is null;
+create unique index if not exists dispatch_open on mysti_order_private.dispatches(channel,key) where decision is null;
+create unique index if not exists dispatch_number on mysti_order_private.dispatches(account,phone) where decision is null;
 
 -- Record the attempt atomically with the existing pre-send claim.
-create function mysti_order_private.track_dispatch() returns trigger
+create or replace function mysti_order_private.track_dispatch() returns trigger
 language plpgsql security definer set search_path='' as $$
 declare
   r jsonb := to_jsonb(new);
@@ -58,17 +58,17 @@ begin
   return new;
 end;
 $$;
-create trigger track_dispatch before update of status,provider_deferred_reason,jehuca_order_id on public.orders
+create or replace trigger track_dispatch before update of status,provider_deferred_reason,jehuca_order_id on public.orders
 for each row execute function mysti_order_private.track_dispatch();
-create trigger track_dispatch before update of status,provider_deferred_reason,jehuca_order_id on public.agent_orders
+create or replace trigger track_dispatch before update of status,provider_deferred_reason,jehuca_order_id on public.agent_orders
 for each row execute function mysti_order_private.track_dispatch();
-create trigger track_dispatch before insert or update of status,provider_order_id on public.mysti_store_payments
+create or replace trigger track_dispatch before insert or update of status,provider_order_id on public.mysti_store_payments
 for each row execute function mysti_order_private.track_dispatch();
-create trigger track_dispatch before insert or update of status,provider_order_id on public.mysti_partner_orders
+create or replace trigger track_dispatch before insert or update of status,provider_order_id on public.mysti_partner_orders
 for each row execute function mysti_order_private.track_dispatch();
 
 -- A competing retry cannot debit a held order before winning the claim.
-create function public.mysti_claim_held_dispatch(p_super_agent_id uuid,p_amount numeric,p_reference text,p_order_id bigint,p_reason text)
+create or replace function public.mysti_claim_held_dispatch(p_super_agent_id uuid,p_amount numeric,p_reference text,p_order_id bigint,p_reason text)
 returns jsonb language plpgsql security invoker set search_path='' as $$
 declare result jsonb;
 begin
@@ -86,7 +86,7 @@ $$;
 revoke all on function public.mysti_claim_held_dispatch(uuid,numeric,text,bigint,text) from public,anon,authenticated;
 grant execute on function public.mysti_claim_held_dispatch(uuid,numeric,text,bigint,text) to service_role;
 
-create function public.mysti_dispatch_receipt(p_channel text,p_key text,p_ref text)
+create or replace function public.mysti_dispatch_receipt(p_channel text,p_key text,p_ref text)
 returns boolean language plpgsql security definer set search_path='' as $$
 begin
   update mysti_order_private.dispatches set receipt=trim(p_ref) where channel=p_channel and key=p_key
@@ -97,7 +97,7 @@ $$;
 revoke all on function public.mysti_dispatch_receipt(text,text,text) from public,anon,authenticated;
 grant execute on function public.mysti_dispatch_receipt(text,text,text) to service_role;
 
-create function mysti_order_private.recover(p_id uuid, action text, supplied text)
+create or replace function mysti_order_private.recover(p_id uuid, action text, supplied text)
 returns void language plpgsql security definer set search_path='' as $$
 declare
   d mysti_order_private.dispatches;
@@ -155,7 +155,7 @@ end;
 $$;
 revoke all on function mysti_order_private.recover(uuid,text,text) from public,anon,authenticated;
 
-create function public.mysti_reconciliation(p_id uuid default null,p_action text default null,p_ref text default null)
+create or replace function public.mysti_reconciliation(p_id uuid default null,p_action text default null,p_ref text default null)
 returns jsonb language plpgsql security definer set search_path='' as $$
 begin
   if auth.uid() is null or public.mysti_store_is_admin() is not true then raise exception 'Admin access required'; end if;
@@ -167,7 +167,7 @@ $$;
 revoke all on function public.mysti_reconciliation(uuid,text,text) from public,anon;
 grant execute on function public.mysti_reconciliation(uuid,text,text) to authenticated;
 
-create function mysti_order_private.replay_receipts() returns void language plpgsql set search_path='' as $$
+create or replace function mysti_order_private.replay_receipts() returns void language plpgsql set search_path='' as $$
 declare item uuid;
 begin
   for item in select id from mysti_order_private.dispatches where decision is null and receipt is not null
@@ -184,9 +184,11 @@ insert into mysti_order_private.dispatches(channel,key,account,phone,package,pro
 select 'mysti_store_payments',p.reference,'store:'||p.seller_id,right(p.phone,9),concat(o.network,' ',o.bundle),
   p.package->>'provider',p.updated_at from public.mysti_store_payments p join public.mysti_store_orders o on o.id=p.order_id
 where p.status='provider_review' and o.status='provider_review' and not p.is_test and p.provider_order_id is null
+  and not exists (select 1 from mysti_order_private.dispatches d
+                  where d.channel='mysti_store_payments' and d.key=p.reference)
   and coalesce(o.admin_status,'processing') in ('pending','processing') on conflict do nothing;
 
-create function mysti_order_private.guard_store_review() returns trigger language plpgsql security definer set search_path='' as $$
+create or replace function mysti_order_private.guard_store_review() returns trigger language plpgsql security definer set search_path='' as $$
 begin
   if new.admin_status is distinct from old.admin_status and exists(
     select from public.mysti_store_payments p join mysti_order_private.dispatches d on d.key=p.reference
@@ -195,7 +197,7 @@ begin
   return new;
 end;
 $$;
-create trigger guard_store_review before update of admin_status on public.mysti_store_orders
+create or replace trigger guard_store_review before update of admin_status on public.mysti_store_orders
 for each row execute function mysti_order_private.guard_store_review();
 select cron.schedule('mysti-dispatch-recovery','*/5 * * * *','select mysti_order_private.replay_receipts()');
 commit;

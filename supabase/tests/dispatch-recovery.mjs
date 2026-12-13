@@ -17,8 +17,19 @@ create table mysti_store_orders(id uuid,status text,admin_status text,network te
 create table mysti_store_payments(reference text,order_id uuid,status text,phone text,seller_id text,package jsonb,is_test boolean,provider_order_id text,updated_at timestamptz);
 create table mysti_partner_orders(order_id uuid,status text,phone text,owner_id text,package_id uuid,provider_order_id text);
 create table mysti_partner_packages(id uuid,network text,bundle text,provider text);
+create table mysti_order_status_display(provider text,audience text,source text);
+alter table orders add buyer_type text, add provider_order_id text;
+alter table agent_orders add buyer_type text, add provider_order_id text;
+alter table mysti_store_payments add transaction_id text;
 `)
-await run(fs.readFileSync(new URL('../migrations/20261212180000_dispatch_recovery.sql',import.meta.url),'utf8'))
+async function applyRelease() {
+  for (const file of [
+    '20261212160000_sync_auto_order_status.sql',
+    '20261212180000_dispatch_recovery.sql',
+    '20261213090000_storefront_admin_review_resolution.sql',
+  ]) await run(fs.readFileSync(new URL('../migrations/' + file,import.meta.url),'utf8'))
+}
+await applyRelease()
 await run(`insert into orders values(1,'pending','a','123','bisdel'),(2,'pending','a','123','bisdel');
 update orders set provider_deferred_reason='provider_submission_started' where id=1;`)
 await assert.rejects(run("update orders set status='cancelled' where id=1"))
@@ -42,4 +53,15 @@ assert.equal((await query("select status from agent_orders")).status,'pending')
 await run("update orders set provider_deferred_reason='provider_submission_started' where id=2")
 await run("update orders set provider_deferred_reason='balance_check_failed',status='pending' where id=2")
 assert.equal((await query("select count(*) n from mysti_order_private.dispatches where decision is null")).n,0)
+// Simulate a dashboard installation missing from the release ledger.
+await run(`insert into mysti_store_orders values(gen_random_uuid(),'provider_review');
+insert into mysti_store_payments(reference,order_id,status,phone,seller_id,package,is_test,transaction_id)
+select 'review',id,'dispatching','999','a','{"provider":"bisdel"}',false,'tx'
+from mysti_store_orders where status='provider_review';
+update mysti_store_payments set status='provider_review' where reference='review';
+update mysti_store_orders set admin_status='delivered' where status='provider_review';
+update mysti_store_orders set admin_status='processing' where status='provider_review';`)
+await applyRelease()
+assert.deepEqual((await db.query("select decision from mysti_order_private.dispatches where key='review'")).rows,[{decision:'delivered'}])
+assert.equal((await query("select count(*) n from pg_trigger where tgname='mysti_sync_auto_order_status'")).n,2)
 await db.close()

@@ -40,10 +40,10 @@ end;
 $$;
 revoke all on function public.mysti_sync_auto_order_status() from public, anon, authenticated;
 
-create trigger mysti_sync_auto_order_status
+create or replace trigger mysti_sync_auto_order_status
 before insert or update of bisdel_order_status, jehuca_order_status on public.orders
 for each row execute function public.mysti_sync_auto_order_status();
-create trigger mysti_sync_auto_order_status
+create or replace trigger mysti_sync_auto_order_status
 before insert or update of bisdel_order_status, jehuca_order_status on public.agent_orders
 for each row execute function public.mysti_sync_auto_order_status();
 
@@ -74,7 +74,7 @@ begin
 end;
 $$;
 revoke all on function public.mysti_activate_auto_order_status() from public, anon, authenticated;
-create trigger mysti_activate_auto_order_status
+create or replace trigger mysti_activate_auto_order_status
 after update of source on public.mysti_order_status_display
 for each row when (new.source = 'provider' and old.source is distinct from new.source
                    and new.audience in ('customer','agent','super_agent'))
