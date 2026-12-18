@@ -396,7 +396,7 @@ async function adminOrders(body: Data, scope: string) {
   };
   if (typeof status !== "string" || !Object.hasOwn(filters, status)) return failure("invalid_status", 400);
   const rows = await database<Array<Order & Data>>(
-    `mysti_partner_orders?select=order_id,owner_id,package_id,phone,price_pesewas,status,provider_order_id,provider_status,created_at,user_profiles(full_name,business_name)&${scope}${filters[status as keyof typeof filters]}&order=created_at.desc,order_id.desc&${page.query}`,
+    `mysti_partner_orders?select=order_id,owner_id,package_id,phone,new_number,price_pesewas,status,provider_order_id,provider_status,created_at,user_profiles(full_name,business_name)&${scope}${filters[status as keyof typeof filters]}&order=created_at.desc,order_id.desc&${page.query}`,
   );
   const orders = rows.slice(0, page.limit);
   const ids = [...new Set(orders.map((row) => row.package_id).filter((id) => uuid.test(id)))];
@@ -492,7 +492,13 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
   if (!isTest && purchase.result === "created" && pkg) {
     let providerOrderId: string | null = null;
     try {
-      providerOrderId = await dispatch(phone, purchase.order_id, pkg);
+      if (await knownRecipient(phone, isTest)) {
+        providerOrderId = await dispatch(phone, purchase.order_id, pkg);
+      } else {
+        await database("rpc/mysti_hold_new_recipient", {
+          method: "POST", body: JSON.stringify({ p_channel: "mysti_partner_orders", p_key: purchase.order_id }),
+        });
+      }
     } catch {
       console.warn("Partner order requires provider reconciliation", purchase.order_id);
     }
@@ -515,6 +521,20 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
     : failure("order_unavailable", 503);
 }
 
+
+// Kept local for single-folder edge deployments. Fail closed on lookup errors.
+async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  if (!key) throw new Error("Missing service credentials");
+  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ phone }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Recipient check unavailable");
+  return (await response.json()).newNumber === false;
+}
 async function paystack(secret: string, path: string, body?: Data) {
   const response = await serviceFetch("paystack", body ? "initialize" : "verify", `https://api.paystack.co/transaction/${path}`, {
     method: body ? "POST" : "GET",

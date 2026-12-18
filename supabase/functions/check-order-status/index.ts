@@ -757,7 +757,7 @@ const recentChecks = new Map<string, number>();
 
 async function refreshRecentOrders(authClient: AdminClient, admin: AdminClient, identity: Identity) {
   const isAdmin = identityIsAdmin(identity);
-  const key = isAdmin ? "admin" : identity.id;
+  const key = identity.id;
   const now = Date.now();
   if (now - (recentChecks.get(key) ?? 0) < 60_000) return { skipped: true };
   if (recentChecks.size >= 500) {
@@ -814,7 +814,7 @@ async function refreshRecentOrders(authClient: AdminClient, admin: AdminClient, 
   };
 
   const refreshStorefronts = async () => {
-    if (!isAdmin && identity.role === "normal_user") return {};
+    // All signed-in sellers can refresh their own storefront. RLS still applies.
     let query = admin.from("mysti_store_orders").select("id")
       .eq("status", "sent_to_provider").not("provider_order_id", "is", null)
       .or("provider_status.is.null,provider_status.neq.delivered")

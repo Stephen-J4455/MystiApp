@@ -75,6 +75,12 @@ Deno.serve(async (req) => {
       return respond({ error: "This order was cancelled" }, 409);
     }
     if (order.status === "held") return respond({ deferred: true, reason: "order_held" }, 202);
+    if (!order.jehuca_order_id && ["completed", "delivered"].includes(order.status)) {
+      return respond({ deferred: true, reason: "order_fulfilled" }, 202);
+    }
+    if (!order.jehuca_order_id && !await knownRecipient(
+      String(orderType === "agent" ? order.recipient_phone : order.phone || order.recipient_phone || ""), new URL(req.url).pathname.replace(/\/$/, "").endsWith("-test"),
+    )) return respond({ deferred: true, reason: "new_number" }, 202);
     if (order.provider_deferred_reason === "provider_submission_started") {
       return respond({ deferred: true, reason: "provider_submission_started" }, 202);
     }
@@ -481,3 +487,17 @@ Deno.serve(async (req) => {
     }, 500);
   }
 });
+
+// Kept local for single-folder edge deployments. Fail closed on lookup errors.
+async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  if (!key) throw new Error("Missing service credentials");
+  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ phone }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Recipient check unavailable");
+  return (await response.json()).newNumber === false;
+}

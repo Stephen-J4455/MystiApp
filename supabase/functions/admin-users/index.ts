@@ -1,4 +1,4 @@
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
 type CanonicalRole = "admin" | "super_agent" | "sub_agent" | "normal_user";
 
 interface Identity {
@@ -17,9 +17,9 @@ interface SupabaseClients {
   anonKey: string;
   serviceRoleKey: string;
   /** Client bound to the caller's token, used only for auth.getUser(). */
-  authClient: ReturnType<typeof createClient>;
+  authClient: SupabaseClient;
   /** Service-role client. Bypasses RLS - use for trusted reads/writes only. */
-  admin: ReturnType<typeof createClient>;
+  admin: SupabaseClient;
 }
 
 /**
@@ -1206,7 +1206,7 @@ Deno.serve(async (req) => {
           if (listError) throw listError;
           const batch = (data?.users || []) as AuthUser[];
           authUsers.push(...batch);
-          hasMore = Boolean(data?.lastPage) && page < Number(data?.lastPage);
+          hasMore = "lastPage" in data && page < Number(data.lastPage);
           page += 1;
         }
 
@@ -1332,7 +1332,7 @@ Deno.serve(async (req) => {
 
       const { data: order, error: orderError } = await admin
         .from("mysti_store_orders")
-        .select("id, status, admin_status, payment_updated_at, provider_order_id, provider_status")
+        .select("id, status, admin_status, payment_updated_at, provider_order_id, provider_status, new_number")
         .eq("id", orderId)
         .single();
       if (orderError) throw orderError;

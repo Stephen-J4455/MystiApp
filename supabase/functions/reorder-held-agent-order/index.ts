@@ -369,6 +369,9 @@ Deno.serve(async (req) => {
       .single();
     if (orderError || !order)
       return respond({ error: "Held order not found" }, 404);
+    if (!await knownRecipient(
+      String(order.recipient_phone || ""), new URL(req.url).pathname.replace(/\/$/, "").endsWith("-test"),
+    )) return respond({ deferred: true, reason: "new_number" }, 202);
 
     const providerName = String(order.provider_name || "jehuca").toLowerCase();
     if (providerName !== "jehuca" && providerName !== "bisdel") {
@@ -785,3 +788,17 @@ Deno.serve(async (req) => {
     );
   }
 });
+
+// Kept local for single-folder edge deployments. Fail closed on lookup errors.
+async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
+  if (!key) throw new Error("Missing service credentials");
+  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+    body: JSON.stringify({ phone }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error("Recipient check unavailable");
+  return (await response.json()).newNumber === false;
+}

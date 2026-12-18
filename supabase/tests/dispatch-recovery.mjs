@@ -64,4 +64,23 @@ update mysti_store_orders set admin_status='processing' where status='provider_r
 await applyRelease()
 assert.deepEqual((await db.query("select decision from mysti_order_private.dispatches where key='review'")).rows,[{decision:'delivered'}])
 assert.equal((await query("select count(*) n from pg_trigger where tgname='mysti_sync_auto_order_status'")).n,2)
+await run(`alter table mysti_store_orders add phone text;
+alter table mysti_partner_orders add is_test boolean default false;
+insert into orders(id,status,phone) values(501,'processing','024 111 1111');`)
+await run(fs.readFileSync(new URL('../migrations/20261218150000_recipient_review.sql',import.meta.url),'utf8'))
+assert.deepEqual(await query("select status,new_number from orders where id=501"),{status:'processing',new_number:false})
+assert.equal((await query("select mysti_known_recipient('+233241111111') known")).known,true)
+await run(`insert into agent_orders(id,status,recipient_phone) values(502,'processing','0242222222');
+insert into orders(id,status,phone) values(503,'processing','+233242222222');
+insert into mysti_store_orders(id,status,phone) values('00000000-0000-0000-0000-000000000511','awaiting_payment','0242222222');
+update mysti_store_orders set status='dispatching' where phone='0242222222';
+update mysti_store_orders set status='provider_review',admin_status='pending' where phone='0242222222';`)
+assert.deepEqual(await query("select new_number,status from orders where id=503"),{new_number:true,status:'pending'})
+assert.equal((await query("select new_number from mysti_store_orders where phone='0242222222'")).new_number,true)
+assert.equal((await query("select mysti_known_recipient('0242222222') known")).known,false)
+await run("update mysti_store_orders set admin_status='completed' where phone='0242222222'")
+assert.equal((await query("select new_number from agent_orders where id=502")).new_number,false)
+assert.equal((await query("select new_number from orders where id=503")).new_number,false)
+await run("insert into orders(id,status,phone) values(504,'processing','0242222222')")
+assert.deepEqual(await query("select new_number,status from orders where id=504"),{new_number:false,status:'processing'})
 await db.close()
