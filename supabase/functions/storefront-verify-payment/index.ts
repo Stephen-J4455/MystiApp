@@ -122,15 +122,19 @@ async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: 
     signal: AbortSignal.timeout(15_000),
   });
   const data = await response.json().catch(() => null);
+  const jehucaOrder = Array.isArray(data?.payload) ? data.payload[0] : data?.payload;
+  const orderId = bisdel
+    ? data?.data?.order_id ?? data?.data?.reference ?? data?.data?.order_reference
+    : jehucaOrder?.orderId ?? data?.orderId ?? jehucaOrder?.id;
   if (!response.ok || (bisdel ? data?.status !== "success" : data?.status !== true)) {
     console.warn("Storefront provider did not confirm acceptance:", payment.reference, pkg.provider, response.status);
-    return { queued: bisdel && data?.code === "LOW_FLOAT_PAUSED" };
+    // A missing acknowledgement alone cannot rule out an accepted purchase.
+    const rejected = bisdel ? data?.status === "error" || data?.code === "LOW_FLOAT_PAUSED"
+      : data?.status === false;
+    return { queued: rejected && response.status < 500 && ![408, 409].includes(response.status)
+      && !String(orderId ?? "").trim() };
   }
 
-  const jehucaOrder = Array.isArray(data.payload) ? data.payload[0] : data.payload;
-  const orderId = bisdel
-    ? data.data?.order_id ?? data.data?.reference ?? data.data?.order_reference
-    : jehucaOrder?.orderId ?? data.orderId ?? jehucaOrder?.id;
   return typeof orderId === "number" || (typeof orderId === "string" && orderId.trim())
     ? { orderId: String(orderId) } : {};
 }

@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   ScrollView,
   Animated,
+  ActivityIndicator,
   StyleSheet,
   TextInput,
   ImageBackground,
@@ -2697,7 +2698,7 @@ export default function DataScreen({ navigation, route }) {
       ) : null}
 
       {selectedBundle && paystackModalVisible && (
-        <Modal visible={paystackModalVisible} animationType="slide">
+        <Modal visible={paystackModalVisible} animationType="slide" onRequestClose={() => setPaystackModalVisible(false)}>
           {Platform.OS === "web" ? (
             // Web implementation using Paystack inline SDK
             <View
