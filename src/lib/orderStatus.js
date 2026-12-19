@@ -93,16 +93,15 @@ export function resolveStorefrontOrderStatus(order, rules = {}) {
     if (!isRealStatus(order.admin_status) || order.admin_status === "pending") return "processing";
   }
   if (isRealStatus(order.admin_status)) return order.admin_status;
-  if (order.status === "dispatching" &&
-    Date.now() - Date.parse(order.payment_updated_at) > 120_000) {
-    return "provider_review";
+  if (["dispatching", "provider_review"].includes(order.status) && !order.provider_order_id?.toString().trim()) {
+    return order.status === "provider_review" && order.new_number ? "queued" : "pending";
   }
   return order.status;
 }
 
 const storefrontStatusLabels = {
   awaiting_payment: "Awaiting payment",
-  queued: "Awaiting delivery",
+  queued: "Pending · Queued · Not yet sent to provider",
   unpaid: "Unpaid",
   dispatching: "Processing",
   sent_to_provider: "Processing",

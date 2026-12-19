@@ -12,6 +12,23 @@ const ledger = "mysti_release_private.applied_migrations";
 const legacyCutoff = "20261206180538";
 const manuallyAppliedChecks = [
   {
+    file: "20261218150000_recipient_review.sql",
+    check: `to_regprocedure('public.mysti_hold_new_recipient(text,text)') is not null
+      and to_regprocedure('public.mysti_known_recipient(text)') is not null
+      and (select count(*) from pg_trigger
+        where tgrelid in ('public.orders'::regclass, 'public.agent_orders'::regclass,
+          'public.mysti_store_orders'::regclass, 'public.mysti_partner_orders'::regclass)
+        and tgname in ('recipient_review','recipient_approved')
+        and tgfoid = to_regprocedure('mysti_order_private.recipient_review()')) = 8`,
+  },
+  {
+    file: "20261219090000_storefront_pending_display.sql",
+    check: `exists (select 1 from pg_proc
+      where oid = to_regprocedure('public.mysti_store_lookup_orders(text,text,text,boolean)')
+      and prosrc like '%o.new_number then ''queued''%'
+      and prosrc like '%else ''pending''%')`,
+  },
+  {
     file: "20261208002216_storefront_commission_and_profit.sql",
     check: "to_regprocedure('mysti_store_private.order_failed(text,text,text)') is not null and to_regprocedure('public.mysti_store_profit_insights()') is not null",
   },
@@ -106,17 +123,19 @@ commit;`;
 
 try {
   const flags = process.argv.slice(2);
-  if (flags.some(flag => !["--plan", "--baseline-legacy"].includes(flag))) {
-    throw new Error("Supported options are --plan and --baseline-legacy.");
+  const sqlOnly = flags.includes("--sql-only");
+  if (flags.some(flag => !["--plan", "--sql-only", "--baseline-legacy"].includes(flag)) ||
+      (sqlOnly && flags.includes("--baseline-legacy"))) {
+    throw new Error("Use --plan to preview. Legacy baselining is unavailable in SQL-only mode.");
   }
   const planOnly = flags.includes("--plan");
   const files = readdirSync(migrationsDir).filter(file => file.endsWith(".sql")).sort();
   if (files.some(file => !migrationVersion(file))) throw new Error("Found a SQL migration without a numeric version.");
-  const functions = readdirSync(functionsDir, { withFileTypes: true })
+  const functions = sqlOnly ? [] : readdirSync(functionsDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && !entry.name.startsWith("_") &&
       existsSync(join(functionsDir, entry.name, "index.ts")))
     .map(entry => entry.name).sort();
-  if (!functions.length || functions.some(name => !/^[a-z0-9][a-z0-9-]*$/.test(name) || name.endsWith("-test"))) {
+  if ((!sqlOnly && !functions.length) || functions.some(name => !/^[a-z0-9][a-z0-9-]*$/.test(name) || name.endsWith("-test"))) {
     throw new Error("Could not safely identify the production function folders.");
   }
 
@@ -153,7 +172,10 @@ try {
   const pending = files.filter(file => !recorded.has(file) && !adopted.has(file) && !legacy.includes(file));
   console.log(`SQL: ${recorded.size} recorded, ${adopted.size} to record as applied, ${pending.length} pending.`);
   pending.forEach(file => console.log(`  Apply ${file}`));
-  console.log(`Production Edge Functions: ${functions.length}`);
+  if (!sqlOnly) console.log(`Production Edge Functions: ${functions.length}`);
+  if (sqlOnly && pending.some(file => file.slice(0, 14) < "20261219090000")) {
+    throw new Error("Unverified historical migration detected. No SQL applied.");
+  }
   if (legacy.length && !baseline) {
     const message = `${legacy.length} legacy SQL files through ${legacyCutoff} have no reliable history. Review them before using --baseline-legacy.`;
     if (!planOnly) throw new Error(message);
@@ -161,7 +183,7 @@ try {
   }
   if (planOnly) process.exit(0);
 
-  const deployTarget = targetFlags("functions deploy", cli(["functions", "deploy", "--help"], true));
+  const deployTarget = sqlOnly ? [] : targetFlags("functions deploy", cli(["functions", "deploy", "--help"], true));
   const sqlToApply = pending.map(file => ({ file, sql: migrationSql(file) }));
   if (!state.has_ledger || adopted.size) {
     executeSql(`begin;
@@ -177,6 +199,10 @@ commit;`, queryTarget);
     if (!rows(`select filename from ${ledger} where filename = ${quote(file)}`).length) {
       throw new Error(`Could not verify ${file} after applying it.`);
     }
+  }
+  if (sqlOnly) {
+    console.log("Database migrations are up to date.");
+    process.exit(0);
   }
   if (files.includes("20261209135826_admin_daily_profit.sql") &&
     rows("select exists (select 1 from cron.job where jobname = 'mysti-daily-profit' and active) as ready")[0]?.ready !== true) {
