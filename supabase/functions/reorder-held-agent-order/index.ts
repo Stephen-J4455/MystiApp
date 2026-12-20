@@ -370,7 +370,7 @@ Deno.serve(async (req) => {
     if (orderError || !order)
       return respond({ error: "Held order not found" }, 404);
     if (!await knownRecipient(
-      String(order.recipient_phone || ""), new URL(req.url).pathname.replace(/\/$/, "").endsWith("-test"),
+      String(order.recipient_phone || ""),
     )) return respond({ deferred: true, reason: "new_number" }, 202);
 
     const providerName = String(order.provider_name || "jehuca").toLowerCase();
@@ -605,6 +605,17 @@ Deno.serve(async (req) => {
       );
     }
 
+    const queueJehuca = async (reason: string) => {
+      // The wallet debit already succeeded. A normal dispatch retry must not charge again.
+      const { error } = await admin.from("agent_orders").update({
+        status: "pending", provider_deferred_reason: reason,
+        provider_deferred_at: new Date().toISOString(),
+      }).eq("id", order.id).eq("provider_deferred_reason", "provider_submission_started");
+      if (error) throw error;
+      return respond({ success: false, deferred: true, status: "pending", reason,
+        needs_reconciliation: ["provider_outcome_unknown", "provider_response_missing_order_id"].includes(reason),
+        error: "Order queued. Do not pay again." }, 202);
+    };
     const providerResponse = providerName === "bisdel"
       ? await fetch("https://telcogh.com/api/v1/data", {
           method: "POST",
@@ -626,6 +637,7 @@ Deno.serve(async (req) => {
         })
       : await fetch("https://backend.jehucale-business.com/api/orders", {
           method: "POST",
+          signal: AbortSignal.timeout(15_000),
           headers: {
             ...providerHeaders,
             "Content-Type": "application/json",
@@ -641,10 +653,20 @@ Deno.serve(async (req) => {
               },
             ],
           }),
-        });
-    const providerData = providerName === "bisdel"
-      ? await providerResponse.json().catch(() => null)
-      : await providerResponse.json();
+        }).catch(() => new Response(null, { status: 503 }));
+    const providerData = await providerResponse.json().catch(() => null);
+    if (providerName === "jehuca") {
+      if (jehucaBalanceRejected(providerData)) return await queueJehuca("insufficient_api_balance");
+      const payload = Array.isArray(providerData?.payload) ? providerData.payload[0] : providerData?.payload;
+      const id = payload?.orderId || payload?.id || providerData?.orderId;
+      const rejected = providerData?.status === false ||
+        ["rejected", "failed"].includes(String(payload?.packages?.[0]?.status ?? payload?.status ?? providerData?.status).trim().toLowerCase());
+      if (rejected || !providerResponse.ok || providerData?.status !== true) {
+        return await queueJehuca(rejected && !id && providerResponse.status < 500 &&
+          ![408, 409].includes(providerResponse.status) ? "provider_rejected" : "provider_outcome_unknown");
+      }
+      if (!String(id || "").trim()) return await queueJehuca("provider_response_missing_order_id");
+    }
     const accepted =
       providerResponse.ok &&
       (providerName === "bisdel"
@@ -685,10 +707,10 @@ Deno.serve(async (req) => {
 
     const providerRecord = providerName === "bisdel"
       ? providerData?.data || {}
-      : providerData?.payload || {};
+      : (Array.isArray(providerData?.payload) ? providerData.payload[0] : providerData?.payload) || {};
     const rawProviderOrderId = providerName === "bisdel"
       ? providerRecord.order_id
-      : providerRecord.orderId || providerRecord.id;
+      : providerRecord.orderId || providerRecord.id || providerData?.orderId;
     const providerOrderId = providerName === "bisdel"
       ? providerRecord.reference || providerRecord.order_reference || providerData?.reference || null
       : rawProviderOrderId || null;
@@ -790,15 +812,37 @@ Deno.serve(async (req) => {
 });
 
 // Kept local for single-folder edge deployments. Fail closed on lookup errors.
-async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+function jehucaBalanceRejected(data: Record<string, unknown> | null): boolean {
+  return String(data?.statusCode) === "404" &&
+    /^Insufficient balance and overdraft limit exceeded\./i.test(String(data?.message)) &&
+    Object.keys(data ?? {}).every((field) => ["message", "error", "statusCode"].includes(field));
+}
+
+async function knownRecipient(phone: string): Promise<boolean> {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
   if (!key) throw new Error("Missing service credentials");
-  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
-    method: "POST",
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ phone }),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error("Recipient check unavailable");
-  return (await response.json()).newNumber === false;
+  if (typeof phone !== "string" || phone.length > 40) throw new Error("Invalid recipient");
+  const url = Deno.env.get("SUPABASE_URL") + "/rest/v1/rpc/mysti_known_recipient";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_phone: phone }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (response.ok) {
+        const known = await response.json();
+        if (typeof known === "boolean") return known;
+        console.warn("[Recipient] Invalid RPC result");
+        break;
+      }
+      console.warn("[Recipient] RPC status", response.status);
+      await response.body?.cancel();
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      console.warn("[Recipient] RPC failed", error instanceof Error ? error.name : "unknown");
+    }
+  }
+  throw new Error("Recipient check unavailable");
 }

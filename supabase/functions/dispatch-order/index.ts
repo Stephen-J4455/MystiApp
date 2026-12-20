@@ -697,9 +697,14 @@ Deno.serve((req) =>
       if (!order.jehuca_order_id && ["completed", "delivered"].includes(order.status)) {
         return respond({ deferred: true, reason: "order_fulfilled" }, 202);
       }
-      if (!order.jehuca_order_id && !await knownRecipient(
-        String(orderType === "agent" ? order.recipient_phone : order.phone || order.recipient_phone || ""), new URL(req.url).pathname.replace(/\/$/, "").endsWith("-test"),
-      )) return respond({ deferred: true, reason: "new_number" }, 202);
+      if (!order.jehuca_order_id && !order.provider_order_id) {
+        const recipient = orderType === "agent" ? order.recipient_phone : order.phone || order.recipient_phone;
+        const known = await knownRecipient(String(recipient || "")).catch(() => null);
+        if (!known) return respond({
+          success: false, deferred: true,
+          reason: known === null ? "recipient_check_unavailable" : "new_number",
+        }, 202);
+      }
       if (order.provider_deferred_reason === "provider_submission_started") {
         return respond({ deferred: true, reason: "provider_submission_started" }, 202);
       }
@@ -715,8 +720,8 @@ Deno.serve((req) =>
         ["provider_response_missing_order_id", "provider_outcome_unknown"]
           .includes(order.provider_deferred_reason)) {
         return respond({
-          success: true,
-          already_dispatched: true,
+          success: false,
+          deferred: true,
           needs_reconciliation: true,
           error: "The provider did not return a trackable result. Reconcile the order before retrying.",
         });
@@ -737,7 +742,7 @@ Deno.serve((req) =>
 
       // Already handed over: report success without creating a duplicate order
       // at the provider.
-      if (order.jehuca_order_id) {
+      if (order.jehuca_order_id || (providerName === "jehuca" && order.provider_order_id)) {
         return respond({
           success: true,
           already_dispatched: true,
@@ -943,17 +948,24 @@ Deno.serve((req) =>
         );
       }
       const providerData = await providerResponse.json().catch(() => null);
+      const payload = Array.isArray(providerData?.payload) ? providerData.payload[0] : providerData?.payload;
+      const rejected = providerName === "jehuca" && (providerData?.status === false ||
+        ["rejected", "failed"].includes(String(payload?.packages?.[0]?.status ?? payload?.status ?? providerData?.status).trim().toLowerCase()));
       const accepted =
-        providerResponse.ok &&
+        providerResponse.ok && !rejected &&
         (providerName === "bisdel"
           ? providerData?.status === "success"
           : providerData?.status === true);
 
       if (!accepted) {
-        const reason = providerName === "bisdel" && providerData?.code === "LOW_FLOAT_PAUSED"
+        const reason = (providerName === "bisdel" && providerData?.code === "LOW_FLOAT_PAUSED") ||
+            (providerName === "jehuca" && jehucaBalanceRejected(providerData))
           ? "insufficient_api_balance"
           : providerResponse.status >= 500 ||
-              providerData?.status !== (providerName === "bisdel" ? "error" : false)
+              (providerName === "jehuca"
+                ? !rejected || [408, 409].includes(providerResponse.status) ||
+                  Boolean(payload?.orderId || payload?.id || providerData?.orderId)
+                : providerData?.status !== "error")
             ? "provider_outcome_unknown"
             : "provider_rejected";
         await admin
@@ -982,8 +994,9 @@ Deno.serve((req) =>
             needs_reconciliation: reason === "provider_outcome_unknown",
             provider_status: providerResponse.status,
             details: providerData,
-            error:
-              "The provider did not accept this order. It was queued for retry.",
+            error: reason === "provider_outcome_unknown"
+              ? "Order queued for review. Confirm the provider outcome before retrying."
+              : "The provider did not accept this order. It was queued for retry.",
           },
           202,
         );
@@ -1037,6 +1050,16 @@ Deno.serve((req) =>
             "accepted"
           );
 
+      if (providerName === "jehuca" && !String(jehucaOrderId || "").trim()) {
+        const { error } = await admin.from(table).update({
+          status: "pending", provider_deferred_reason: "provider_response_missing_order_id",
+          provider_deferred_at: new Date().toISOString(), jehuca_response: providerData,
+          provider_dispatch_attempts: Number(order.provider_dispatch_attempts || 0) + 1,
+        }).eq("id", order.id);
+        if (error) throw error;
+        return respond({ success: false, deferred: true, needs_reconciliation: true,
+          reason: "provider_response_missing_order_id" }, 202);
+      }
       if (jehucaOrderId) {
         try {
           const saved = await admin.rpc("mysti_dispatch_receipt", { p_channel: table, p_key: String(order.id), p_ref: String(jehucaOrderId) });
@@ -1186,15 +1209,37 @@ Deno.serve((req) =>
 );
 
 // Kept local for single-folder edge deployments. Fail closed on lookup errors.
-async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+function jehucaBalanceRejected(data: Record<string, unknown> | null): boolean {
+  return String(data?.statusCode) === "404" &&
+    /^Insufficient balance and overdraft limit exceeded\./i.test(String(data?.message)) &&
+    Object.keys(data ?? {}).every((field) => ["message", "error", "statusCode"].includes(field));
+}
+
+async function knownRecipient(phone: string): Promise<boolean> {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
   if (!key) throw new Error("Missing service credentials");
-  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
-    method: "POST",
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ phone }),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error("Recipient check unavailable");
-  return (await response.json()).newNumber === false;
+  if (typeof phone !== "string" || phone.length > 40) throw new Error("Invalid recipient");
+  const url = Deno.env.get("SUPABASE_URL") + "/rest/v1/rpc/mysti_known_recipient";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_phone: phone }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (response.ok) {
+        const known = await response.json();
+        if (typeof known === "boolean") return known;
+        console.warn("[Recipient] Invalid RPC result");
+        break;
+      }
+      console.warn("[Recipient] RPC status", response.status);
+      await response.body?.cancel();
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      console.warn("[Recipient] RPC failed", error instanceof Error ? error.name : "unknown");
+    }
+  }
+  throw new Error("Recipient check unavailable");
 }

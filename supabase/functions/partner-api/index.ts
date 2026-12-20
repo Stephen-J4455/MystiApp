@@ -241,6 +241,8 @@ async function dispatch(phone: string, reference: string, pkg: NonNullable<Await
   }
 
   const jehucaOrder = Array.isArray(data.payload) ? data.payload[0] : data.payload;
+  if (!bisdel && ["failed", "rejected"].includes(
+    String(jehucaOrder?.packages?.[0]?.status ?? jehucaOrder?.status).trim().toLowerCase())) return null;
   const orderId = bisdel
     ? data.data?.order_id ?? data.data?.reference ?? data.data?.order_reference
     : jehucaOrder?.orderId ?? data.orderId ?? jehucaOrder?.id;
@@ -390,7 +392,8 @@ async function adminOrders(body: Data, scope: string) {
   if (!page) return failure("invalid_page", 400);
   const status = body.status ?? "all";
   const filters = {
-    all: "", processing: "&status=in.(dispatching,submitted,provider_review)",
+    all: "", processing: "&status=eq.submitted",
+    pending: "&status=in.(dispatching,provider_review)&provider_order_id=is.null",
     complete: "&or=(status.eq.delivered,provider_status.in.(completed,delivered))",
     refunded: "&status=eq.refunded",
   };
@@ -416,7 +419,8 @@ async function adminOrders(body: Data, scope: string) {
       ? order.provider_status : null;
     return {
       ...order, status: internal, package: pkg,
-      display_status: providerStatus === "refunded" ? "failed" : providerStatus ?? internal,
+      display_status: !order.provider_order_id && ["dispatching", "provider_review"].includes(internal)
+        ? "pending" : providerStatus === "refunded" ? "failed" : providerStatus ?? internal,
     };
   });
   return json({
@@ -492,7 +496,7 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
   if (!isTest && purchase.result === "created" && pkg) {
     let providerOrderId: string | null = null;
     try {
-      if (await knownRecipient(phone, isTest)) {
+      if (await knownRecipient(phone)) {
         providerOrderId = await dispatch(phone, purchase.order_id, pkg);
       } else {
         await database("rpc/mysti_hold_new_recipient", {
@@ -523,17 +527,33 @@ async function orders(request: Request, partner: Partner, isTest: boolean, scope
 
 
 // Kept local for single-folder edge deployments. Fail closed on lookup errors.
-async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+async function knownRecipient(phone: string): Promise<boolean> {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
   if (!key) throw new Error("Missing service credentials");
-  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
-    method: "POST",
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ phone }),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error("Recipient check unavailable");
-  return (await response.json()).newNumber === false;
+  if (typeof phone !== "string" || phone.length > 40) throw new Error("Invalid recipient");
+  const url = Deno.env.get("SUPABASE_URL") + "/rest/v1/rpc/mysti_known_recipient";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_phone: phone }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (response.ok) {
+        const known = await response.json();
+        if (typeof known === "boolean") return known;
+        console.warn("[Recipient] Invalid RPC result");
+        break;
+      }
+      console.warn("[Recipient] RPC status", response.status);
+      await response.body?.cancel();
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      console.warn("[Recipient] RPC failed", error instanceof Error ? error.name : "unknown");
+    }
+  }
+  throw new Error("Recipient check unavailable");
 }
 async function paystack(secret: string, path: string, body?: Data) {
   const response = await serviceFetch("paystack", body ? "initialize" : "verify", `https://api.paystack.co/transaction/${path}`, {

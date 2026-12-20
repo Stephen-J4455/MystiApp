@@ -1144,8 +1144,8 @@ export default function DataScreen({ navigation, route }) {
       }
       if (await hasProcessingRecipientOrder(supabase, userId, phone)) {
         showError(
-          "Order Already Processing",
-          "You already have an order for this number. Wait until it is completed or cancelled before ordering again.",
+          "Order Already Pending or Processing",
+          "You already have an active order for this number. Check its status in History before ordering again.",
         );
         return false;
       }

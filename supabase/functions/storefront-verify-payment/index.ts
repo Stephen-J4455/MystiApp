@@ -126,11 +126,14 @@ async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: 
   const orderId = bisdel
     ? data?.data?.order_id ?? data?.data?.reference ?? data?.data?.order_reference
     : jehucaOrder?.orderId ?? data?.orderId ?? jehucaOrder?.id;
-  if (!response.ok || (bisdel ? data?.status !== "success" : data?.status !== true)) {
+  if (!bisdel && jehucaBalanceRejected(data)) return { queued: true };
+  const declined = !bisdel && ["failed", "rejected"].includes(
+    String(jehucaOrder?.packages?.[0]?.status ?? jehucaOrder?.status ?? data?.status).trim().toLowerCase());
+  if (declined || !response.ok || (bisdel ? data?.status !== "success" : data?.status !== true)) {
     console.warn("Storefront provider did not confirm acceptance:", payment.reference, pkg.provider, response.status);
     // A missing acknowledgement alone cannot rule out an accepted purchase.
     const rejected = bisdel ? data?.status === "error" || data?.code === "LOW_FLOAT_PAUSED"
-      : data?.status === false;
+      : declined || data?.status === false;
     return { queued: rejected && response.status < 500 && ![408, 409].includes(response.status)
       && !String(orderId ?? "").trim() };
   }
@@ -142,7 +145,10 @@ async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: 
 async function submitClaimed(payment: Payment) {
   let outcome: Awaited<ReturnType<typeof dispatch>> = {};
   try {
-    if (await knownRecipient(payment.phone, payment.is_test)) {
+    const known = await knownRecipient(payment.phone).catch(() => null);
+    if (known === null) {
+      outcome = { queued: true };
+    } else if (known) {
       outcome = await dispatch(payment);
     } else {
       await database("rpc/mysti_hold_new_recipient", {
@@ -274,15 +280,37 @@ Deno.serve(async (request) => {
 });
 
 // Kept local for single-folder edge deployments. Fail closed on lookup errors.
-async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+function jehucaBalanceRejected(data: Record<string, unknown> | null): boolean {
+  return String(data?.statusCode) === "404" &&
+    /^Insufficient balance and overdraft limit exceeded\./i.test(String(data?.message)) &&
+    Object.keys(data ?? {}).every((field) => ["message", "error", "statusCode"].includes(field));
+}
+
+async function knownRecipient(phone: string): Promise<boolean> {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
   if (!key) throw new Error("Missing service credentials");
-  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
-    method: "POST",
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ phone }),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error("Recipient check unavailable");
-  return (await response.json()).newNumber === false;
+  if (typeof phone !== "string" || phone.length > 40) throw new Error("Invalid recipient");
+  const url = Deno.env.get("SUPABASE_URL") + "/rest/v1/rpc/mysti_known_recipient";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_phone: phone }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (response.ok) {
+        const known = await response.json();
+        if (typeof known === "boolean") return known;
+        console.warn("[Recipient] Invalid RPC result");
+        break;
+      }
+      console.warn("[Recipient] RPC status", response.status);
+      await response.body?.cancel();
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      console.warn("[Recipient] RPC failed", error instanceof Error ? error.name : "unknown");
+    }
+  }
+  throw new Error("Recipient check unavailable");
 }

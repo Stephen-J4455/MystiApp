@@ -77,7 +77,7 @@ Deno.serve(async (req) => {
     }
 
     for (const item of body.packages) {
-      if (!await knownRecipient(item.phone, new URL(req.url).pathname.replace(/\/$/, "").endsWith("-test"))) {
+      if (!await knownRecipient(item.phone)) {
         return Response.json({ success: false, deferred: true, reason: "new_number" }, { status: 202, headers: corsHeaders });
       }
     }
@@ -121,15 +121,31 @@ Deno.serve(async (req) => {
 });
 
 // Kept local for single-folder edge deployments. Fail closed on lookup errors.
-async function knownRecipient(phone: string, test: boolean): Promise<boolean> {
+async function knownRecipient(phone: string): Promise<boolean> {
   const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")?.trim();
   if (!key) throw new Error("Missing service credentials");
-  const response = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/check-new-number" + (test ? "-test" : ""), {
-    method: "POST",
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    body: JSON.stringify({ phone }),
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error("Recipient check unavailable");
-  return (await response.json()).newNumber === false;
+  if (typeof phone !== "string" || phone.length > 40) throw new Error("Invalid recipient");
+  const url = Deno.env.get("SUPABASE_URL") + "/rest/v1/rpc/mysti_known_recipient";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_phone: phone }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (response.ok) {
+        const known = await response.json();
+        if (typeof known === "boolean") return known;
+        console.warn("[Recipient] Invalid RPC result");
+        break;
+      }
+      console.warn("[Recipient] RPC status", response.status);
+      await response.body?.cancel();
+      if (response.status < 500 && response.status !== 429) break;
+    } catch (error) {
+      console.warn("[Recipient] RPC failed", error instanceof Error ? error.name : "unknown");
+    }
+  }
+  throw new Error("Recipient check unavailable");
 }
