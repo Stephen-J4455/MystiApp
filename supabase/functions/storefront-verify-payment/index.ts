@@ -78,13 +78,67 @@ async function withReceipt(response: Response, reference: string) {
   }, { status: response.status, headers: response.headers });
 }
 
-async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: boolean }> {
+type DispatchOutcome = { orderId?: string; queued?: boolean };
+
+async function dispatchBisdel(payment: Payment, key: string): Promise<DispatchOutcome> {
+  const pkg = payment.package;
+  const network = pkg.network.trim().toUpperCase().replace(/^MTN.*$/, "MTN")
+    .replace(/^(VODAFONE|VOD)$/, "TELECEL").replace(/^(AT|AIRTEL[ -]?TIGO)$/, "AIRTELTIGO");
+  const recipient = payment.phone.replace(/\s+/g, "").replace(/^\+?233(?=\d{9}$)/, "0");
+  const headers = { Authorization: `Bearer ${key}`, Accept: "application/json" };
+  const body = JSON.stringify({ network, recipient, package_size: `${pkg.size}GB` });
+
+  // Keep both attempts inside the original payment claim. Never replay a timeout.
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const response = await fetch("https://telcogh.com/api/v1/data", {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" },
+      body, signal: AbortSignal.timeout(15_000),
+    });
+    const data = await response.json().catch(() => null);
+    const ref = [data?.data, data?.payload, data?.order, data]
+      .flatMap((entry) => [entry?.order_id, entry?.reference, entry?.order_reference])
+      .find((value) => (typeof value === "string" && value.trim()) || typeof value === "number");
+    if (response.ok && data?.status === "success") {
+      const accepted = data.data?.order_id ?? data.data?.reference ?? data.data?.order_reference;
+      return typeof accepted === "number" || (typeof accepted === "string" && accepted.trim())
+        ? { orderId: String(accepted).trim() } : {};
+    }
+
+    const code = String(data?.code ?? "").slice(0, 64);
+    console.warn("Storefront Bisdel response", {
+      reference: payment.reference, attempt, http: response.status, code,
+      message: String(data?.message ?? "").replace(/\d{9,}/g, "[redacted]").slice(0, 180),
+    });
+    if (ref != null || data?.success === true || data?.data?.success === true ||
+      response.status >= 500 || [408, 409].includes(response.status)) return {};
+    if (code === "LOW_FLOAT_PAUSED") return { queued: true };
+    if (data?.status !== "error") return {};
+    if (attempt === 2 || response.status !== 402 || code !== "INSUFFICIENT_FUNDS") {
+      return { queued: true };
+    }
+
+    const wallet = await fetch("https://telcogh.com/api/v1/balance", {
+      headers, cache: "no-store", signal: AbortSignal.timeout(4000),
+    }).catch(() => null);
+    const info = wallet?.ok ? await wallet.json().catch(() => null) : null;
+    const balance = Number(info?.data?.wallet_balance ?? info?.balance);
+    const available = Math.round(balance * 100);
+    if (info?.status !== "success" || (info.currency && info.currency !== "GHS") ||
+      !Number.isSafeInteger(available) || !Number.isSafeInteger(pkg.cost) ||
+      pkg.cost <= 0 || available < pkg.cost) return { queued: true };
+    console.info("Bisdel balance covers declined storefront order. Retrying once.", payment.reference);
+  }
+  return { queued: true };
+}
+
+async function dispatch(payment: Payment): Promise<DispatchOutcome> {
   const pkg = payment.package;
   const bisdel = pkg.provider === "bisdel";
   const key = bisdel ? readSecret("TELCOGH_API_KEY") || readSecret("BISDEL_DB") : readSecret("JEHUCA_API_KEY");
   if (!key) return { queued: true };
 
-  if (!bisdel) {
+  if (bisdel) return dispatchBisdel(payment, key);
+  {
     const response = await fetch("https://backend.jehucale-business.com/api/balance", {
       headers: { "X-API-Key": key, Accept: "application/json" },
       signal: AbortSignal.timeout(8_000),
@@ -97,25 +151,18 @@ async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: 
     if (balance === undefined || balance < pkg.cost / 100) return { queued: true };
   }
 
-  let body;
-  if (bisdel) {
-    const network = pkg.network.replace(/^MTN.*$/, "MTN")
-      .replace(/^(VODAFONE|VOD)$/, "TELECEL").replace(/^(AT|AIRTEL[ -]?TIGO)$/, "AIRTELTIGO");
-    body = { network, recipient: payment.phone, package_size: `${pkg.size}GB` };
-  } else {
-    const normalized = pkg.type.trim().toUpperCase();
-    const type = normalized.includes("BIG TIME") ? "BIG TIME"
-      : normalized.includes("ISHARE") ? "ISHARE"
-        : normalized.split(/[(-]/)[0].trim();
-    body = { packages: [{
-      packageId: pkg.id, size: Math.round(pkg.size * 1000), network: pkg.network, type, phone: payment.phone,
-    }] };
-  }
+  const normalized = pkg.type.trim().toUpperCase();
+  const type = normalized.includes("BIG TIME") ? "BIG TIME"
+    : normalized.includes("ISHARE") ? "ISHARE"
+      : normalized.split(/[(-]/)[0].trim();
+  const body = { packages: [{
+    packageId: pkg.id, size: Math.round(pkg.size * 1000), network: pkg.network, type, phone: payment.phone,
+  }] };
 
-  const response = await fetch(bisdel ? "https://telcogh.com/api/v1/data" : "https://backend.jehucale-business.com/api/orders", {
+  const response = await fetch("https://backend.jehucale-business.com/api/orders", {
     method: "POST",
     headers: {
-      ...(bisdel ? { Authorization: `Bearer ${key}` } : { "X-API-Key": key }),
+      "X-API-Key": key,
       "Content-Type": "application/json", Accept: "application/json",
     },
     body: JSON.stringify(body),
@@ -123,17 +170,14 @@ async function dispatch(payment: Payment): Promise<{ orderId?: string; queued?: 
   });
   const data = await response.json().catch(() => null);
   const jehucaOrder = Array.isArray(data?.payload) ? data.payload[0] : data?.payload;
-  const orderId = bisdel
-    ? data?.data?.order_id ?? data?.data?.reference ?? data?.data?.order_reference
-    : jehucaOrder?.orderId ?? data?.orderId ?? jehucaOrder?.id;
-  if (!bisdel && jehucaBalanceRejected(data)) return { queued: true };
-  const declined = !bisdel && ["failed", "rejected"].includes(
+  const orderId = jehucaOrder?.orderId ?? data?.orderId ?? jehucaOrder?.id;
+  if (jehucaBalanceRejected(data)) return { queued: true };
+  const declined = ["failed", "rejected"].includes(
     String(jehucaOrder?.packages?.[0]?.status ?? jehucaOrder?.status ?? data?.status).trim().toLowerCase());
-  if (declined || !response.ok || (bisdel ? data?.status !== "success" : data?.status !== true)) {
+  if (declined || !response.ok || data?.status !== true) {
     console.warn("Storefront provider did not confirm acceptance:", payment.reference, pkg.provider, response.status);
     // A missing acknowledgement alone cannot rule out an accepted purchase.
-    const rejected = bisdel ? data?.status === "error" || data?.code === "LOW_FLOAT_PAUSED"
-      : declined || data?.status === false;
+    const rejected = declined || data?.status === false;
     return { queued: rejected && response.status < 500 && ![408, 409].includes(response.status)
       && !String(orderId ?? "").trim() };
   }
