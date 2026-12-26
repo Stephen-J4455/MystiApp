@@ -22,6 +22,7 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import TelcoCheckout from "../components/TelcoCheckout";
 import { supabase } from "../lib/supabase";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
@@ -2365,6 +2366,14 @@ export default function DataScreen({ navigation, route }) {
                       Continue to Payment
                     </Text>
                   </TouchableOpacity>
+                  {selectedBundle && purchaseType && (
+                    <TelcoCheckout input={{
+                      kind: "data", pricing: selectedBundle.pricingRowId,
+                      product: selectedBundle.package_id, provider: selectedBundle.provider,
+                      phone: purchaseType === "self" ? userPhone : recipientPhone,
+                      self: purchaseType === "self",
+                    }} />
+                  )}
                 </View>
               </View>
             </KeyboardAvoidingView>

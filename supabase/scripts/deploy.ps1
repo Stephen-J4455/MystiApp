@@ -208,7 +208,7 @@ try {
                     Copy-Item -Path $source -Destination $target -Recurse -Force
                 }
 
-                $authFlag = if ($fn -in @("partner-api", "edge-monitor")) { " --no-verify-jwt" } else { "" }
+                $authFlag = if ($fn -in @("partner-api", "edge-monitor", "telcopay")) { " --no-verify-jwt" } else { "" }
                 if ($stagingDir) {
                     Invoke-Step "Deploying edge function: $deployName" "supabase functions deploy $deployName --project-ref $projectId --workdir `"$stagingDir`" --use-api$authFlag"
                 }

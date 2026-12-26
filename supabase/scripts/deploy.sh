@@ -213,7 +213,7 @@ if [[ "${SKIP_FUNCTIONS:-0}" != "1" ]]; then
     deploy_name="${fn}${SUFFIX}"
     auth_flags=()
     # These handlers verify their own credentials.
-    if [[ "$fn" == "partner-api" || "$fn" == "edge-monitor" ]]; then
+    if [[ "$fn" == "partner-api" || "$fn" == "edge-monitor" || "$fn" == "telcopay" ]]; then
       auth_flags+=(--no-verify-jwt)
     fi
     if [[ -n "$STAGING_ROOT" ]]; then

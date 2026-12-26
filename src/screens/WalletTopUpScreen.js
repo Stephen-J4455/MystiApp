@@ -30,6 +30,7 @@ import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { ThemedScreen, themedStyles } from "../components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import TelcoCheckout from "../components/TelcoCheckout";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   fetchPaymentChargeSettings,
@@ -985,6 +986,10 @@ export default function WalletTopUpScreen({ navigation }) {
               </View>
             ) : null}
 
+            {!isFormerSuperAgent && (
+              <TelcoCheckout input={{ kind: "wallet", amount }}
+                onSuccess={() => { fetchUserData(); loadTopUpHistory(true); setAmount(""); }} />
+            )}
             <TouchableOpacity
               style={[
                 styles.payButton,
