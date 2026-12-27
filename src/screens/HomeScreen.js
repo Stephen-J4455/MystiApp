@@ -15,6 +15,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { StatusBar } from "expo-status-bar";
 import { Ionicons } from "@expo/vector-icons";
+import { paymentDisplayText } from "../lib/paymentDisplay";
 import { LinearGradient } from "expo-linear-gradient";
 import { useIsFocused } from "@react-navigation/native";
 import { supabase } from "../lib/supabase";
@@ -180,7 +181,7 @@ const normalizeActivityRow = (row) => {
         ? "Wallet top-up"
         : `Wallet top-up by ${subAgentName}`,
       activityMeta: row.channel
-        ? `${String(row.channel).toUpperCase()} · ${subAgentName}`
+        ? `${paymentDisplayText(String(row.channel).toUpperCase())} · ${subAgentName}`
         : `Wallet funding · ${subAgentName}`,
       activityAmount: `${credit ? "+" : "-"}${formatGhc(row.amount)}`,
       activityActionable: false,

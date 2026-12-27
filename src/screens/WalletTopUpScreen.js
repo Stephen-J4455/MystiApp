@@ -946,7 +946,7 @@ export default function WalletTopUpScreen({ navigation }) {
             <View style={styles.limitInfo}>
               <Text style={styles.limitText}>
                 {showTelcoPay
-                  ? gateways.paystack ? `Minimum · Telco Pay GHS 1 · Paystack GHS ${MIN_AMOUNT}` : "Minimum GHS 1"
+                  ? gateways.paystack ? `Minimum · Mysti Pay GHS 1 · Paystack GHS ${MIN_AMOUNT}` : "Minimum GHS 1"
                   : gateways.paystack ? `Minimum GHS ${MIN_AMOUNT}` : gateways.message}
               </Text>
               <View style={styles.limitDot} />

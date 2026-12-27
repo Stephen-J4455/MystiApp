@@ -2,9 +2,8 @@ import React, { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Image,
-  KeyboardAvoidingView,
+  Keyboard,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +12,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTheme } from "../contexts/ThemeContext";
@@ -41,6 +41,12 @@ export default function TelcoCheckout({ input, onSuccess }) {
   const [focus, setFocus] = useState(null);
   const [dismissId, setDismissId] = useState(null);
   const numberField = useRef(null);
+  const form = useRef(null);
+  const fieldPositions = useRef({});
+  const reveal = (id) => {
+    const y = fieldPositions.current[id];
+    if (y != null) form.current?.scrollTo({ y: Math.max(0, y - 12), animated: true });
+  };
   const {
     ticket: t,
     delayed,
@@ -63,6 +69,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
   const sandbox = t?.sandbox ?? IS_TEST_ENV;
   const carrier = carriers.find((item) => item.id === t?.network);
   const close = () => {
+    Keyboard.dismiss();
     setDismissId(null);
     if (pending) {
       stopWaiting();
@@ -105,15 +112,19 @@ export default function TelcoCheckout({ input, onSuccess }) {
           : "Done";
   function submit() {
     if (busy) return;
-    if (!t)
+    if (!t) {
+      Keyboard.dismiss();
       return run("prepare", { ...input, account, name: name.trim(), network });
+    }
     if (pending) return run("status");
     if (review || sending) return run("confirm");
     run("reset");
     close();
   }
   const field = (id, label, icon, props) => (
-    <View style={s.group}>
+    <View style={s.group} onLayout={({ nativeEvent }) => {
+      fieldPositions.current[id] = nativeEvent.layout.y;
+    }}>
       <View style={[s.row, { flexWrap: "wrap", alignItems: "center" }]}>
         <Text style={[s.label, { color: c.textPrimary }]}>{label}</Text>
         {id === "name" && !!appName && (
@@ -145,7 +156,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
           accessibilityLabel={label}
           style={[s.textInput, { color: c.textPrimary }]}
           placeholderTextColor={c.textMuted}
-          onFocus={() => setFocus(id)}
+          onFocus={() => { setFocus(id); reveal(id); }}
           onBlur={() => setFocus(null)}
           editable={!busy}
           {...props}
@@ -165,7 +176,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
     ? error
       ? "Keep this reference and check the same payment again."
       : delayed
-        ? "Telco Pay still reports this request as pending. If you cancelled on your phone, you can stop waiting and check later. Avoid paying twice."
+        ? "Mysti Pay still reports this request as pending. If you cancelled on your phone, you can stop waiting and check later. Avoid paying twice."
         : sandbox
           ? "Checking the sandbox result. A phone prompt may not appear."
           : "Approve the prompt on your phone. We’ll check automatically."
@@ -181,6 +192,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
       <Pressable
         accessibilityRole="button"
         onPress={() => {
+          Keyboard.dismiss();
           show(true);
           if (pending) run("status");
         }}
@@ -195,7 +207,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
       >
         <Ionicons name="phone-portrait-outline" size={20} color={c.mint} />
         <Text style={[s.label, { flex: 1, color: c.textPrimary }]}>
-          {pending ? "Check pending payment" : "Telco Pay · Mobile money"}
+          {pending ? "Check pending payment" : "Mysti Pay · Mobile money"}
         </Text>
         <Ionicons name="chevron-forward" size={18} color={c.mint} />
       </Pressable>
@@ -207,20 +219,22 @@ export default function TelcoCheckout({ input, onSuccess }) {
         statusBarTranslucent
       >
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={[
-            s.backdrop,
-            {
-              justifyContent: wide ? "center" : "flex-end",
-              paddingTop: top + 12,
-            },
-          ]}
+          behavior="padding"
+          automaticOffset
+          style={s.backdrop}
         >
           <Pressable
             accessible={false}
             onPress={close}
             style={StyleSheet.absoluteFill}
           />
+          <View pointerEvents="box-none" style={{
+            flex: 1,
+            width: "100%",
+            alignItems: "center",
+            justifyContent: wide ? "center" : "flex-end",
+            paddingTop: top + 12,
+          }}>
           <View
             accessibilityViewIsModal
             style={[
@@ -231,7 +245,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
           >
             <View style={[s.header, { borderBottomColor: c.hairline }]}>
               <Ionicons name="wallet-outline" color={c.mint} size={23} />
-              <Text style={[s.brand, { color: c.textPrimary }]}>Telco Pay</Text>
+              <Text style={[s.brand, { color: c.textPrimary }]}>Mysti Pay</Text>
               {sandbox && (
                 <Text
                   style={[
@@ -244,7 +258,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
               )}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Close Telco Pay"
+                accessibilityLabel="Close Mysti Pay"
                 hitSlop={6}
                 onPress={close}
                 style={[s.close, { backgroundColor: c.surfaceHover }]}
@@ -253,6 +267,9 @@ export default function TelcoCheckout({ input, onSuccess }) {
               </Pressable>
             </View>
             <ScrollView
+              ref={form}
+              onLayout={() => { if (focus) reveal(focus); }}
+              keyboardDismissMode="on-drag"
               keyboardShouldPersistTaps="handled"
               style={{ flexShrink: 1 }}
               contentContainerStyle={[
@@ -442,6 +459,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
                     autoCapitalize: "words",
                     placeholder: "Full name",
                     returnKeyType: "next",
+                    submitBehavior: "submit",
                     onSubmitEditing: () => numberField.current?.focus(),
                     maxLength: 120,
                   })}
@@ -476,7 +494,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
                     GHS {(t.providerTotal ?? t.amount).toFixed(2)}
                   </Text>
                   {review && <Text style={[s.body, { color: c.textSecondary }]}>
-                    Telco Pay may add a fee. Check the final total on your MoMo prompt before approving.
+                    Mysti Pay may add a fee. Check the final total on your MoMo prompt before approving.
                   </Text>}
                   <View
                     style={{ height: 1, backgroundColor: c.hairlineStrong }}
@@ -595,6 +613,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
               </View>
             </ScrollView>
           </View>
+          </View>
         </KeyboardAvoidingView>
       </Modal>
     </>
@@ -617,6 +636,7 @@ const s = StyleSheet.create({
     backgroundColor: "rgba(0,12,14,0.68)",
   },
   sheet: {
+    flexShrink: 1,
     width: "100%",
     maxWidth: 480,
     maxHeight: "100%",

@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { paymentDisplayText, paymentGatewayName } from "../lib/paymentDisplay";
 import { supabase } from "../lib/supabase";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
@@ -657,7 +658,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                     {tx.channel && (
                       <View style={styles.txInfoRow}>
                         <Text style={styles.txInfoLabel}>Channel</Text>
-                        <Text style={styles.txInfoValue}>{tx.channel}</Text>
+                        <Text style={styles.txInfoValue}>{paymentDisplayText(tx.channel)}</Text>
                       </View>
                     )}
                     {tx.source === "data_purchase" && (
@@ -761,7 +762,7 @@ export default function SuperAgentTransactionsScreen({ navigation }) {
                                                     <Text style={styles.txInfoLabel}>
                                                       {tx.source === "sub_agent_wallet_order"
                                                         ? "Wallet charge"
-                                                        : "Paystack fee"}
+                                                        : `${paymentGatewayName(tx)} fee`}
                                                     </Text>
                                                     <Text style={styles.txInfoValue}>
                                                       Ghc {Number(tx.transaction_fee || 0).toFixed(2)}

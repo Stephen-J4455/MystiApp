@@ -15,6 +15,7 @@ import {
   useSafeAreaInsets,
 } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { paymentDisplayText, paymentGatewayName } from "../lib/paymentDisplay";
 import { useTheme } from "../contexts/ThemeContext";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
@@ -442,7 +443,7 @@ export default function ReceiptScreen({ navigation, route }) {
                       <View style={s.statusTrackLabelWrap}>
                         <Ionicons name="apps-outline" size={13} color={c.textMuted} />
                         <Text style={s.statusTrackLabel}>
-                          {isTopup ? "Paystack" : "Status"}
+                          {isTopup ? paymentGatewayName(transaction) : "Status"}
                         </Text>
                       </View>
                       <View
@@ -771,14 +772,14 @@ export default function ReceiptScreen({ navigation, route }) {
             {transaction.bank && (
               <View style={s.detailRow}>
                 <Text style={s.detailLabel}>Bank</Text>
-                <Text style={s.detailValue}>{transaction.bank}</Text>
+                <Text style={s.detailValue}>{paymentDisplayText(transaction.bank)}</Text>
               </View>
             )}
 
             {transaction.channel && (
               <View style={s.detailRow}>
                 <Text style={s.detailLabel}>Channel</Text>
-                <Text style={s.detailValue}>{transaction.channel}</Text>
+                <Text style={s.detailValue}>{paymentDisplayText(transaction.channel)}</Text>
               </View>
             )}
 

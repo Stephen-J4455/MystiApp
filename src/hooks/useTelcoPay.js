@@ -5,6 +5,7 @@ import { supabase } from "../lib/supabase";
 import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
 import { hasProcessingRecipientOrder } from "../services/processingRecipientOrders";
 import { useProfile } from "../contexts/ProfileContext";
+import { paymentDisplayText } from "../lib/paymentDisplay";
 
 export function useTelcoPay(kind, onSuccess, checkoutOpen) {
   const { profile } = useProfile();
@@ -72,7 +73,7 @@ export function useTelcoPay(kind, onSuccess, checkoutOpen) {
       if (saved) await AsyncStorage.setItem(holder.key, saved);
       else await AsyncStorage.removeItem(holder.key);
     } catch {
-      console.warn("Could not save Telco Pay name preference");
+      console.warn("Could not save Mysti Pay name preference");
     }
   }
   function useAppName() {
@@ -150,7 +151,7 @@ export function useTelcoPay(kind, onSuccess, checkoutOpen) {
           .json()
           .catch(() => null);
         throw Error(
-          msg?.error || "Could not reach Telco Pay. Retry this request.",
+          msg?.error || "Could not reach Mysti Pay. Retry this request.",
         );
       }
       const next = action === "prepare" ? data : { ...current, ...data };
@@ -164,7 +165,7 @@ export function useTelcoPay(kind, onSuccess, checkoutOpen) {
       }
       if (next.status === "successful" && !next.sandbox) onSuccess?.();
     } catch (e) {
-      if (!dismissed.current) setError(e.message);
+      if (!dismissed.current) setError(paymentDisplayText(e.message));
     } finally {
       lock.current = false;
       setBusy(false);

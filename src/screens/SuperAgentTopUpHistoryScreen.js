@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
+import { paymentDisplayText } from "../lib/paymentDisplay";
 import { supabase } from "../lib/supabase";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
@@ -295,7 +296,7 @@ export default function SuperAgentTopUpHistoryScreen({ navigation }) {
                       <View style={styles.detailRow}>
                         <Text style={styles.detailLabel}>Payment</Text>
                         <Text style={styles.detailValue}>
-                          {[topUp.channel, topUp.bank]
+                          {[paymentDisplayText(topUp.channel), paymentDisplayText(topUp.bank)]
                             .filter(Boolean)
                             .join(" / ") || "N/A"}
                         </Text>

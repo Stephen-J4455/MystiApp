@@ -12,6 +12,7 @@ import {
   DeviceEventEmitter,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { paymentDisplayText, paymentGatewayName } from "../lib/paymentDisplay";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { supabase } from "../lib/supabase";
 import { useProfile } from "../contexts/ProfileContext";
@@ -1507,7 +1508,7 @@ export default function HistoryScreen({ navigation }) {
 
                   <Text style={s.cardDesc} numberOfLines={2}>
                     {isTopup
-                      ? `${String(transaction.channel || "Wallet").toUpperCase()} funding`
+                      ? `${paymentDisplayText(String(transaction.channel || "Wallet").toUpperCase())} funding`
                       : transaction.orderType === "agent"
                         ? transaction.isSubAgentTransaction
                           ? `${transaction.network || "Data"} · ${
@@ -1600,7 +1601,7 @@ export default function HistoryScreen({ navigation }) {
                                                   />
                                               ) : null}
                                               <BreakdownRow
-                                                  label="Paystack fee"
+                                                  label={`${paymentGatewayName(transaction)} fee`}
                                                   value={formatGhcOptional(transaction.transaction_fee)}
                                                   tint={transaction.transaction_fee ? c.amber : undefined}
                                                   labelColor={c.textMuted}

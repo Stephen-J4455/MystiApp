@@ -9,8 +9,7 @@ import {
   ActivityIndicator,
   StatusBar,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { Ionicons } from "@expo/vector-icons";
 import { supabase } from "../lib/supabase";
 import colors from "../components/theme";
@@ -117,7 +116,12 @@ export default function ResetPasswordScreen({ navigation }) {
         backgroundColor="transparent"
         barStyle="dark-content"
       />
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <KeyboardAwareScrollView
+        bottomOffset={24}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ flexGrow: 1 }}
+      >
         <View dataSet={{ desktopFrame: "reading", desktopLayout: "split" }} style={styles.content}>
           <Image dataSet={{ desktopSpan: "true" }}
             source={require("../../assets/mystiwan.png")}
@@ -209,7 +213,7 @@ export default function ResetPasswordScreen({ navigation }) {
             <Text style={styles.link}>Back to Login</Text>
           </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
     </ThemedScreen>
   );
 }
@@ -220,7 +224,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.light,
   },
   content: {
-    flex: 1,
+    flexGrow: 1,
     padding: 20,
     justifyContent: "center",
   },

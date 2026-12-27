@@ -3,18 +3,30 @@ import {
   View,
   Text,
   Image,
-  ScrollView,
   StatusBar,
   StyleSheet,
   Platform,
+  ScrollView,
   TouchableOpacity,
 } from "react-native";
-import { KeyboardAvoidingView } from "react-native-keyboard-controller";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
 import { fonts } from "./theme";
 import { useThemedStyles } from "./ui";
+
+// Native screens scroll the banner away with the form. Desktop keeps its
+// two-column grid and scrolls only the form column.
+const web = Platform.OS === "web";
+const AuthPage = web ? View : KeyboardAwareScrollView;
+const FormBody = web ? ScrollView : View;
+const scrollProps = {
+  keyboardShouldPersistTaps: "handled",
+  keyboardDismissMode: "on-drag",
+  showsVerticalScrollIndicator: false,
+  bounces: false,
+};
 
 // ===========================================================================
 // Shared auth shell
@@ -65,7 +77,11 @@ export function AuthShell({
   const { c, isDark } = useThemedStyles();
 
   return (
-    <View dataSet={{ desktopLayout: "auth" }} style={[s.root, { backgroundColor: c.canvas }]}>
+    <AuthPage
+      dataSet={{ desktopLayout: "auth" }}
+      style={[s.root, { backgroundColor: c.canvas }]}
+      {...(web ? {} : { ...scrollProps, bottomOffset: 32 })}
+    >
       <StatusBar
         translucent
         backgroundColor="transparent"
@@ -112,16 +128,9 @@ export function AuthShell({
         </View>
       </LinearGradient>
 
-      <SafeAreaView dataSet={{ desktopAuth: "form" }} style={s.sheet} edges={["bottom"]}>
-        <KeyboardAvoidingView
-          style={s.sheetFlex}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
-          <ScrollView
-            contentContainerStyle={s.scroll}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            bounces={false}
+      <SafeAreaView dataSet={{ desktopAuth: "form" }} style={web && s.sheet} edges={["bottom"]}>
+          <FormBody
+            {...(web ? { ...scrollProps, contentContainerStyle: s.scroll } : { style: s.scroll })}
           >
             <Text style={[s.title, { color: c.textPrimary }]}>{title}</Text>
             {subtitle ? (
@@ -133,10 +142,9 @@ export function AuthShell({
             <View style={s.form}>{children}</View>
 
             {footer ? <View style={s.footer}>{footer}</View> : null}
-          </ScrollView>
-        </KeyboardAvoidingView>
+          </FormBody>
       </SafeAreaView>
-    </View>
+    </AuthPage>
   );
 }
 
@@ -244,9 +252,7 @@ const s = StyleSheet.create({
   sheet: {
     flex: 1,
   },
-  sheetFlex: {
-    flex: 1,
-  },
+
   scroll: {
     flexGrow: 1,
     paddingHorizontal: 24,
