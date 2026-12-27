@@ -318,12 +318,14 @@ async function partnerOrderStatus(order: Order, isTest: boolean, scope: string) 
     reported = order.provider_status ?? null;
     const query = `mysti_partner_orders?${scope}&order_id=eq.${order.order_id}`;
     const now = Date.now();
-    const cutoff = new Date(now - 60_000).toISOString();
     if (!order.provider_status_checked_at || Date.parse(order.provider_status_checked_at) < now - 60_000) {
-      // Reserve the refresh before making the external request.
+      // Claim only the stale timestamp we read. A concurrent refresh wins if it changed.
+      const previousCheck = order.provider_status_checked_at
+        ? "eq." + encodeURIComponent(order.provider_status_checked_at)
+        : "is.null";
       const claimedAt = new Date(now).toISOString();
       const claimed = await database<Array<{ order_id: string }>>(
-        `${query}&status=neq.refunded&or=(provider_status_checked_at.is.null,provider_status_checked_at.lt.${encodeURIComponent(cutoff)})&select=order_id`,
+        `${query}&status=not.in.(delivered,refunded)&admin_status=is.null&provider_status_checked_at=${previousCheck}&select=order_id`,
         { method: "PATCH", headers: { Prefer: "return=representation" },
           body: JSON.stringify({ provider_status_checked_at: claimedAt }) },
       );
@@ -434,8 +436,9 @@ async function setPartnerStatus(body: Data, environment: string) {
   // Match the two-minute dispatch grace period used by displayedStatus and resolution.
   const cutoff = encodeURIComponent(new Date(Date.now() - 120_000).toISOString());
   const editable = `or=(status.in.(submitted,provider_review),and(status.eq.dispatching,created_at.lt.${cutoff}))`;
+  // PostgREST also evaluates the OR on the returned rows, so project both filter columns.
   const changed = await database<Order[]>(
-    `mysti_partner_orders?${environment}&order_id=eq.${body.order_id}&admin_status=${previous}&${editable}&select=order_id`,
+    `mysti_partner_orders?${environment}&order_id=eq.${body.order_id}&admin_status=${previous}&${editable}&select=order_id,status,created_at`,
     { method: "PATCH", headers: { Prefer: "return=representation" },
       body: JSON.stringify({ admin_status: body.status }) },
   );

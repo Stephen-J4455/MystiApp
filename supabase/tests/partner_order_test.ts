@@ -36,11 +36,17 @@ Deno.test("Partner order access, manual changes, bundle labels and provider refr
       assert.equal(u.searchParams.get("order_id"), "eq." + id);
       const body = JSON.parse(String(init?.body));
       if ("admin_status" in body) {
+        assert.equal(u.searchParams.get("select"), "order_id,status,created_at");
+        assert.match(u.searchParams.get("or") ?? "", /status.eq.dispatching,created_at.lt\./);
         assert.equal(u.searchParams.get("is_test"), "is.true");
         assert.equal(u.searchParams.get("admin_status"), "is.null");
         assert.deepEqual(body, { admin_status: "processing" });
         if (changed) return json([]);
         changed = true;
+      } else if ("provider_status_checked_at" in body) {
+        assert.equal(u.searchParams.get("provider_status_checked_at"), "is.null");
+        assert.equal(u.searchParams.get("admin_status"), "is.null");
+        assert.equal(u.searchParams.has("or"), false);
       } else if ("provider_status" in body) {
         assert.equal(body.provider_status, "completed");
         assert.equal(u.searchParams.get("admin_status"), "is.null");
