@@ -142,7 +142,7 @@ Deno.test("Retries keep the same provider key, sandbox status verifies server-si
     throw Error("Unexpected URL " + path);
   };
   try {
-    const call = (action: string, kind = "wallet") =>
+    const call = (action: string, kind = "wallet", amount = 10) =>
       handle(
         new Request("https://fixture.invalid/functions/v1/telcopay-test", {
           method: "POST",
@@ -152,12 +152,16 @@ Deno.test("Retries keep the same provider key, sandbox status verifies server-si
             id: row.id,
             account: "0244000000",
             network: "mtn",
-            amount: 10,
+            amount,
             name: "Fixture User",
           }),
         }),
       );
     assert((await call("prepare", "payout")).status === 400);
+    assert((await call("prepare", "wallet", 0.99)).status === 400);
+    const minimum = await (await call("prepare", "wallet", 1)).json();
+    assert(minimum.status === "review" && minimum.amount === 1.02);
+    assert((await call("prepare", "wallet", 5000.01)).status === 400);
     const ticket = await (await call("prepare")).json();
     assert(ticket.sandbox && ticket.amount === 10.2);
     assert((await call("confirm")).status === 503);

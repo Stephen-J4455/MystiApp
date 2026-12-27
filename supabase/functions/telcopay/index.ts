@@ -451,6 +451,7 @@ export async function signed(raw: string, header: string, secret: string) {
   );
 }
 const mobile = (v: unknown) => typeof v === "string" && /^0[235]\d{8}$/.test(v);
+const MIN_COLLECTION_PESEWAS = 100;
 function cents(v: unknown) {
   requireInput(
     /^\d{1,7}(\.\d{1,2})?$/.test(String(v)),
@@ -532,6 +533,10 @@ async function prepare(req: Request, b: Record<string, any>, sandbox: boolean) {
         charge >= 0,
       "Refresh the store price",
     );
+    requireInput(
+      price + charge >= MIN_COLLECTION_PESEWAS,
+      "Minimum Telco Pay payment is GHS 1",
+    );
     const product = await resolvePackage(quote);
     requireInput(product && price >= product.cost, "Bundle unavailable");
     const orderId = crypto.randomUUID();
@@ -565,8 +570,8 @@ async function prepare(req: Request, b: Record<string, any>, sandbox: boolean) {
       );
       details.net = cents(b.amount);
       requireInput(
-        details.net >= 500 && details.net <= 500000,
-        "Top up GHS 5 to 5,000",
+        details.net >= MIN_COLLECTION_PESEWAS && details.net <= 500000,
+        "Top up GHS 1 to 5,000",
       );
       details.owner = u.role === "superagent" ? u.id : u.owner;
       details.role = u.role === "superagent" ? "super_agent" : "sub_agent";
@@ -609,6 +614,10 @@ async function prepare(req: Request, b: Record<string, any>, sandbox: boolean) {
     }
     amount = details.net +
       cents((details.net * details.percent / 10000).toFixed(2));
+    requireInput(
+      amount >= MIN_COLLECTION_PESEWAS,
+      "Minimum Telco Pay payment is GHS 1",
+    );
   }
   requireInput(
     typeof name === "string" && name.trim().length >= 2 && name.length <= 120,

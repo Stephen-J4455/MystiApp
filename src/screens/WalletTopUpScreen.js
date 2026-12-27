@@ -947,7 +947,7 @@ export default function WalletTopUpScreen({ navigation }) {
             </View>
 
             <View style={styles.limitInfo}>
-              <Text style={styles.limitText}>Minimum Ghc 5</Text>
+              <Text style={styles.limitText}>Minimum · Telco Pay GHS 1 · Paystack GHS {MIN_AMOUNT}</Text>
               <View style={styles.limitDot} />
               <Text style={styles.limitText}>Maximum Ghc 5,000</Text>
             </View>
@@ -1452,6 +1452,7 @@ const useWalletTopUpStyles = (c, topInset = 0) => {
     },
     limitInfo: {
       flexDirection: "row",
+      flexWrap: "wrap",
       alignItems: "center",
       marginBottom: 18,
       paddingHorizontal: 2,

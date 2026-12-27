@@ -3,13 +3,24 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
 import { hasProcessingRecipientOrder } from "../services/processingRecipientOrders";
+import { useProfile } from "../contexts/ProfileContext";
 
-export function useTelcoPay(kind, onSuccess) {
+export function useTelcoPay(kind, onSuccess, checkoutOpen) {
+  const { profile } = useProfile();
+  const [holder, setHolder] = useState(null);
+  const [nameOverride, setNameOverride] = useState(null);
+  const appName =
+    (profile?.id === holder?.id && profile?.fullName?.trim()) ||
+    holder?.fallback ||
+    "";
+  const name = nameOverride ?? holder?.saved ?? appName;
   const [ticket, setTicket] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const lock = useRef(false),
     [key, setKey] = useState("");
+  const [previous, setPrevious] = useState([]);
+  const dismissed = useRef(null);
   useEffect(() => {
     let active = true;
     async function restore() {
@@ -18,9 +29,29 @@ export function useTelcoPay(kind, onSuccess) {
       } = await supabase.auth.getUser();
       if (!user) throw Error("Please sign in");
       const k = ["telcopay", IS_TEST_ENV, user.id, kind].join(":");
-      const saved = await AsyncStorage.getItem(k);
+      const nameKey = "telcopay:holder:" + user.id;
+      const [saved, savedName] = await Promise.all([
+        AsyncStorage.getItem(k),
+        AsyncStorage.getItem(nameKey).catch(() => null),
+      ]);
       if (active) {
-        if (saved) setTicket(JSON.parse(saved));
+        setHolder({
+          id: user.id,
+          key: nameKey,
+          saved: savedName,
+          fallback: user.user_metadata?.full_name?.trim() || "",
+        });
+        if (saved) {
+          const record = JSON.parse(saved);
+          // Older versions stored a single ticket. Keep unresolved sends
+          // active so a retry always uses the original idempotency key.
+          if (record.status === "pending") setPrevious([record]);
+          else if (record.status) setTicket(record);
+          else {
+            setPrevious(record.pending || []);
+            setTicket(record.active || null);
+          }
+        }
         setKey(k);
       }
     }
@@ -31,12 +62,58 @@ export function useTelcoPay(kind, onSuccess) {
       active = false;
     };
   }, [kind]);
+  async function rememberName(value) {
+    if (!holder) return;
+    // Follow profile edits when the user chooses their own name.
+    const saved = value === appName ? null : value;
+    setHolder({ ...holder, saved });
+    try {
+      if (saved) await AsyncStorage.setItem(holder.key, saved);
+      else await AsyncStorage.removeItem(holder.key);
+    } catch {
+      console.warn("Could not save Telco Pay name preference");
+    }
+  }
+  function useAppName() {
+    setNameOverride(null);
+    void rememberName(appName);
+  }
+  // Persist pending references separately from the checkout being edited.
+  // One write keeps both lists consistent across restarts.
+  async function save(next, removeId = next?.id) {
+    const pending = previous.filter((item) => item.id !== removeId);
+    if (next?.status === "pending") pending.unshift(next);
+    const active = ["review", "sending"].includes(next?.status) ? next : null;
+    if (active || pending.length)
+      await AsyncStorage.setItem(key, JSON.stringify({ active, pending }));
+    else await AsyncStorage.removeItem(key);
+    setPrevious(pending);
+    if (!next || dismissed.current !== next.id) setTicket(next);
+  }
+  function stopWaiting() {
+    if (ticket?.status !== "pending") return;
+    dismissed.current = ticket.id;
+    setTicket(null);
+    setError("");
+  }
   async function run(action, input) {
     if (lock.current || !key) return;
     lock.current = true;
+    dismissed.current = null;
     setBusy(true);
     setError("");
     try {
+      if (action === "dismiss") {
+        if (
+          !ticket &&
+          previous.some(
+            (item) => item.id === input.id && item.status === "pending",
+          )
+        ) {
+          await save(null, input.id);
+        }
+        return;
+      }
       if (kind === "data" && action === "prepare") {
         const {
           data: { user },
@@ -47,21 +124,21 @@ export function useTelcoPay(kind, onSuccess) {
           );
       }
       if (action === "reset") {
-        await AsyncStorage.removeItem(key);
-        setTicket(null);
+        await save(null);
         return;
       }
+      const current = action === "status" && input ? input : ticket;
+      if (action === "status" && input) setTicket(input);
       if (action === "confirm") {
         const sending = { ...ticket, status: "sending" };
-        await AsyncStorage.setItem(key, JSON.stringify(sending));
-        setTicket(sending);
+        await save(sending);
       }
       const endpoint = getEdgeFunctionName("telcopay");
       const { data, error } = await supabase.functions.invoke(endpoint, {
         body:
           action === "prepare"
             ? { ...input, kind, action }
-            : { action, kind, id: ticket.id },
+            : { action, kind, id: current.id },
       });
       if (error) {
         const msg = await error.context
@@ -72,23 +149,35 @@ export function useTelcoPay(kind, onSuccess) {
           msg?.error || "Could not reach Telco Pay. Retry this request.",
         );
       }
-      const next = action === "prepare" ? data : { ...ticket, ...data };
-      if (["successful", "failed", "reversed", "expired"].includes(next.status))
-        await AsyncStorage.removeItem(key);
-      else await AsyncStorage.setItem(key, JSON.stringify(next));
-      setTicket(next);
+      const next = action === "prepare" ? data : { ...current, ...data };
+      await save(next);
+      if (action === "prepare" && next.status === "review") {
+        await rememberName(input.name);
+        setNameOverride(null);
+      }
       if (next.status === "successful" && !next.sandbox) onSuccess?.();
     } catch (e) {
-      setError(e.message);
+      if (!dismissed.current) setError(e.message);
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
   useEffect(() => {
-    if (ticket?.status !== "pending" || error || busy) return;
+    if (!checkoutOpen || ticket?.status !== "pending" || error || busy) return;
     const timer = setTimeout(() => run("status"), 6000);
     return () => clearTimeout(timer);
-  }, [ticket, key, error, busy]);
-  return { ticket, error, busy: busy || !key, run };
+  }, [checkoutOpen, ticket, key, error, busy]);
+  return {
+    ticket,
+    previous,
+    stopWaiting,
+    error,
+    busy: busy || !key,
+    run,
+    appName,
+    name,
+    setName: setNameOverride,
+    useAppName,
+  };
 }
