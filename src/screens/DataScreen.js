@@ -22,10 +22,11 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import TelcoCheckout from "../components/TelcoCheckout";
 import { supabase } from "../lib/supabase";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
+import TelcoCheckout from "../components/TelcoCheckout";
+import { usePaymentGateways } from "../hooks/usePaymentGateways";
 import { useTheme } from "../contexts/ThemeContext";
 import { ConfirmDialog, EmptyState } from "../components/ui";
 import { fonts, networks } from "../components/theme";
@@ -166,7 +167,9 @@ export default function DataScreen({ navigation, route }) {
   // Super agents are deliberately NOT included: their wallet is the only way
   // they can buy (see `continueAgentPurchase`), so offering them a choice would
   // be offering a second route to a purchase they cannot make by Paystack.
-  const [agentPaymentMethod, setAgentPaymentMethod] = useState("direct");
+  const gateways = usePaymentGateways();
+  const [agentChoice, setAgentPaymentMethod] = useState("direct");
+  const agentPaymentMethod = gateways.paystack ? agentChoice : "wallet";
   // The sub-agent's OWN mirrored balance, which is the ceiling on what a wallet
   // purchase may spend. `null` = not loaded, and is deliberately NOT the same
   // as 0: an unread balance must not be shown as an empty wallet, which would
@@ -1291,6 +1294,7 @@ export default function DataScreen({ navigation, route }) {
   };
 
   const continueNormalPurchase = async () => {
+    if (!gateways.paystack) return;
     if (purchaseType === "self") {
       setRecipientModalVisible(false);
       await handlePurchaseForSelf(selectedBundle);
@@ -2358,21 +2362,21 @@ export default function DataScreen({ navigation, route }) {
                     </>
                   )}
 
-                  <TouchableOpacity
-                    style={s.recipientContinueButton}
-                    onPress={continueNormalPurchase}
-                  >
-                    <Text style={s.recipientContinueText}>
-                      Continue to Payment
-                    </Text>
-                  </TouchableOpacity>
-                  {selectedBundle && purchaseType && (
+                  {gateways.paystack && (
+                    <TouchableOpacity style={s.recipientContinueButton} onPress={continueNormalPurchase}>
+                      <Text style={s.recipientContinueText}>Pay with Paystack</Text>
+                    </TouchableOpacity>
+                  )}
+                  {gateways.telcopay && selectedBundle && purchaseType && (
                     <TelcoCheckout input={{
                       kind: "data", pricing: selectedBundle.pricingRowId,
                       product: selectedBundle.package_id, provider: selectedBundle.provider,
                       phone: purchaseType === "self" ? userPhone : recipientPhone,
                       self: purchaseType === "self",
                     }} />
+                  )}
+                  {!gateways.paystack && !gateways.telcopay && (
+                    <Text style={s.phoneInputLabel}>{gateways.message}</Text>
                   )}
                 </View>
               </View>
@@ -2421,7 +2425,7 @@ export default function DataScreen({ navigation, route }) {
                         How would you like to pay?
                       </Text>
                       <View style={s.methodButtons}>
-                        <TouchableOpacity
+                        {gateways.paystack && <TouchableOpacity
                           style={[
                             s.methodButton,
                             agentPaymentMethod === "direct" &&
@@ -2461,7 +2465,7 @@ export default function DataScreen({ navigation, route }) {
                           >
                             Card or mobile money
                           </Text>
-                        </TouchableOpacity>
+                        </TouchableOpacity>}
 
                         <TouchableOpacity
                           style={[

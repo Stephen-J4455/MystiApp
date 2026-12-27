@@ -346,6 +346,7 @@ type Intent = {
   status: string;
   sandbox: boolean;
   created_at: string;
+  updated_at?: string;
 };
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -422,6 +423,15 @@ async function provider(
   );
   const response = await res.json();
   if (!res.ok || response?.success === false || !response?.data) {
+    if (
+      route === "collections" && res.status === 422 &&
+      /duplicate entry/i.test(String(response?.message))
+    ) {
+      throw reply({
+        error:
+          "Telco Pay already received this request. Do not pay again. Contact support with the request ID.",
+      }, 409);
+    }
     throw Error("Provider unavailable");
   }
   return response.data;
@@ -479,10 +489,35 @@ async function identity(req: Request) {
     owner: profile.super_agent_id,
   };
 }
+async function requireCollectionAccess(
+  kind: string,
+  payer: Awaited<ReturnType<typeof identity>> | null,
+  intent?: Intent,
+) {
+  if (kind === "payout") return;
+  const owner = payer?.role === "superagent" ? payer.id : payer?.owner;
+  const eligible = kind === "store"
+    ? !payer
+    : kind === "data"
+    ? payer?.role === "normaluser"
+    : kind === "wallet" && owner &&
+      ["superagent", "subagent"].includes(payer?.role ?? "") &&
+      (!intent || intent.details.owner === owner &&
+          intent.details.role ===
+            (payer?.role === "superagent" ? "super_agent" : "sub_agent"));
+  const methods = eligible && await database<{ telcopay: boolean }>(
+    "rpc/payment_gateways_for",
+    { p_user: payer?.id ?? null },
+  );
+  if (!methods || methods.telcopay !== true) {
+    throw reply({ error: "Payment method unavailable" }, 403);
+  }
+}
 async function prepare(req: Request, b: Record<string, any>, sandbox: boolean) {
   const { kind, network, account, bankCode } = b;
   requireInput(["wallet", "data", "store", "payout"].includes(kind));
   const u = kind === "store" ? null : await identity(req);
+  await requireCollectionAccess(kind, u);
   providerKey(sandbox);
   const bank = kind === "payout" && network === "bank";
   requireInput(
@@ -713,22 +748,60 @@ async function deliver(result: { store?: Payment; order?: number }, t: Intent) {
     });
   }
 }
+// Keep the settlement RPC's existing failure state. Only the display reason
+// distinguishes a cancelled collection from other terminal failures.
+export function collectionFailure(data: Record<string, unknown>) {
+  const status = String(data.status).trim().toLowerCase();
+  if (
+    !["failed", "cancelled", "canceled", "declined", "rejected", "expired"]
+      .includes(status)
+  ) return undefined;
+  const reason = status === "failed"
+    ? String(
+      data.failure_reason || data.reason || data.status_reason ||
+        data.message || "",
+    ).toLowerCase().replace(/[_-]+/g, " ").trim()
+    : status;
+  if (
+    /^(?:(?:transaction|payment|request|customer|user|payer) )?cancel{1,2}ed(?: by (?:the )?(?:customer|user|payer))?[.!]?$/
+      .test(reason)
+  ) return "cancelled";
+  if (/\b(declined|rejected)\b/.test(reason)) return "declined";
+  if (/\bexpired\b/.test(reason)) return "expired";
+  return undefined;
+}
 export function checkedStatus(t: Intent, data: Record<string, any>) {
+  const status = t.kind !== "payout" && collectionFailure(data)
+    ? "failed"
+    : data.status;
   if (
     !t.reference || data.reference !== t.reference || data.currency !== "GHS" ||
     (data.type &&
       data.type !== (t.kind === "payout" ? "disbursement" : "collection")) ||
-    !["pending", "successful", "failed", "reversed"].includes(data.status)
+    !["pending", "successful", "failed", "reversed"].includes(status)
   ) throw Error("Unverified response");
   // Neither pending nor failed can release funds or trigger delivery.
   // The provider may report a different amount before settlement.
-  if (data.status === "pending" || data.status === "failed") return data.status;
-  if (cents(data.amount) !== t.amount) throw Error("Unverified amount");
+  if (status === "pending" || status === "failed") return status;
+  const gross = cents(data.amount);
+  // Some merchants pass Telco Pay's fee to the payer. Bind the extra
+  // amount to the provider's own verified fee, never a client estimate.
+  if (
+    gross !== t.amount && !(t.kind !== "payout" && data.type === "collection" &&
+      gross > t.amount && data.fee != null &&
+      gross - cents(data.fee) === t.amount)
+  ) {
+    throw Error("Unverified amount");
+  }
   return data.status;
 }
 async function reconcile(t: Intent, webhook: boolean) {
   if (t.status !== "pending") {
-    return reply({ status: t.status, reference: t.reference });
+    return reply({
+      status: t.status,
+      reference: t.reference,
+      failureReason: t.details.failureReason,
+    });
   }
   const data = await provider(
     t.sandbox,
@@ -749,7 +822,11 @@ async function reconcile(t: Intent, webhook: boolean) {
     }, 409);
   }
   if (status === "pending") {
-    return reply({ status, reference: t.reference }, webhook ? 503 : 200);
+    return reply({
+      status,
+      reference: t.reference,
+      pendingSince: t.updated_at || t.created_at,
+    }, webhook ? 503 : 200);
   }
   const fee = status === "failed" || data.fee == null ? null : cents(data.fee);
   const result = await database<
@@ -765,7 +842,20 @@ async function reconcile(t: Intent, webhook: boolean) {
   } catch {
     console.error("Review paid order", t.id);
   }
-  return reply({ status: result.status, reference: t.reference });
+  const failureReason = result.status === "failed" && t.kind !== "payout"
+    ? collectionFailure(data)
+    : undefined;
+  if (failureReason) {
+    await database("telcopay_intents?id=eq." + t.id + "&status=eq.failed", {
+      details: { ...t.details, failureReason },
+    }, "PATCH")
+      .catch(() => console.warn("Telco failure reason unavailable", t.id));
+  }
+  return reply({
+    status: result.status,
+    reference: t.reference,
+    failureReason,
+  });
 }
 export async function handle(req: Request) {
   if (req.method === "OPTIONS") return new Response(null, { headers });
@@ -791,7 +881,10 @@ export async function handle(req: Request) {
     requireInput(b && typeof b === "object" && !Array.isArray(b));
     const table = "telcopay_intents?sandbox=eq." + sandbox;
     if (signature !== null) {
-      if (!/^(collection|disbursement)\.(successful|failed)$/.test(b.event)) {
+      if (
+        !/^(collection|disbursement)\.(successful|failed|cancelled|canceled|declined|rejected|expired)$/
+          .test(b.event)
+      ) {
         return reply({});
       }
       const ref = b.data?.reference ?? b.reference;
@@ -809,8 +902,8 @@ export async function handle(req: Request) {
     const filter = table + "&id=eq." + b.id;
     let [t] = await database<Intent[]>(filter);
     requireInput(t && t.kind === b.kind);
-    if (t.actor) {
-      const u = await identity(req);
+    const u = t.actor ? await identity(req) : null;
+    if (u) {
       requireInput(
         t.actor === u.id &&
           (t.kind !== "payout" ||
@@ -822,6 +915,7 @@ export async function handle(req: Request) {
       );
     }
     if (b.action === "confirm" && ["review", "sending"].includes(t.status)) {
+      await requireCollectionAccess(t.kind, u, t);
       if (Date.now() - Date.parse(t.created_at) >= 600000) {
         if (t.status === "review") return reply({ status: "expired" });
         return reply({
@@ -859,6 +953,9 @@ export async function handle(req: Request) {
       );
       return reply({
         status: "pending",
+        providerTotal: result.amount != null && Number(result.amount) > 0
+          ? Number(result.amount)
+          : undefined,
         reference: pending?.reference ?? result.reference,
       });
     }

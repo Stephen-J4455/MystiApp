@@ -608,6 +608,10 @@ async function topups(request: Request, partner: Partner, isTest: boolean, scope
       email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !idempotencyPattern.test(key)) {
     return failure("invalid_topup", 400);
   }
+  const methods = await database<{paystack:boolean}>("rpc/payment_gateways_for", {
+    method: "POST", body: JSON.stringify({p_user: partner.owner_id}),
+  });
+  if (!methods.paystack) return failure("payment_unavailable", 403);
   if (!isTest) {
     const backing = await database<string | null>("rpc/mysti_partner_wallet_backing", {
       method: "POST", body: JSON.stringify({ p_owner: partner.owner_id }),

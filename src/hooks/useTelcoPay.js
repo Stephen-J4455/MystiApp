@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { AppState } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { supabase } from "../lib/supabase";
 import { getEdgeFunctionName, IS_TEST_ENV } from "../lib/env";
@@ -141,6 +142,9 @@ export function useTelcoPay(kind, onSuccess, checkoutOpen) {
             : { action, kind, id: current.id },
       });
       if (error) {
+        if (action === "confirm" && error.context?.status === 403 && current.status === "review") {
+          await save(current);
+        }
         const msg = await error.context
           ?.clone?.()
           .json()
@@ -150,6 +154,9 @@ export function useTelcoPay(kind, onSuccess, checkoutOpen) {
         );
       }
       const next = action === "prepare" ? data : { ...current, ...data };
+      if (next.status === "pending" && !next.pendingSince) {
+        next.pendingSince = new Date().toISOString();
+      }
       await save(next);
       if (action === "prepare" && next.status === "review") {
         await rememberName(input.name);
@@ -163,13 +170,26 @@ export function useTelcoPay(kind, onSuccess, checkoutOpen) {
       setBusy(false);
     }
   }
+  const delayed =
+    ticket?.status === "pending" &&
+    Date.now() - Date.parse(ticket.pendingSince) >= 120000;
   useEffect(() => {
-    if (!checkoutOpen || ticket?.status !== "pending" || error || busy) return;
-    const timer = setTimeout(() => run("status"), 6000);
-    return () => clearTimeout(timer);
-  }, [checkoutOpen, ticket, key, error, busy]);
+    if (!checkoutOpen || ticket?.status !== "pending" || busy) return;
+    const check = () => {
+      if (dismissed.current !== ticket.id) run("status");
+    };
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") check();
+    });
+    const timer = error ? null : setTimeout(check, delayed ? 30000 : 6000);
+    return () => {
+      subscription.remove();
+      clearTimeout(timer);
+    };
+  }, [checkoutOpen, ticket, key, error, busy, delayed]);
   return {
     ticket,
+    delayed,
     previous,
     stopWaiting,
     error,

@@ -659,6 +659,14 @@ Deno.serve(async (req) => {
         return reply({ error: "Invalid payment request" }, 400);
       }
       if (["register", "purchase"].includes(action)) {
+        const methods = await supabaseAdmin.rpc("payment_gateways_for", { p_user: user.id });
+        if (methods.error || !methods.data?.paystack) {
+          // A previously registered payment must still be able to settle.
+          const prior = action === "purchase" && await recovery.select("reference")
+            .eq("reference", request.reference).eq("user_id", user.id)
+            .eq("is_test", isTest).eq("kind", "order").maybeSingle();
+          if (!prior || !prior.data) return reply({ error: "Paystack unavailable" }, 403);
+        }
         const { action: _action, user_id: _user, ...checkout } = request;
         if (JSON.stringify(checkout).length > 4096 || !checkout.offer_id || !checkout.recipient_phone ||
             !Number.isFinite(Number(checkout.amount)) || Number(checkout.amount) <= 0) {

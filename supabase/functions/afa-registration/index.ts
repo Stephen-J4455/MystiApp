@@ -107,9 +107,9 @@ interface SupabaseClients {
   anonKey: string;
   serviceRoleKey: string;
   /** Client bound to the caller's token, used only for auth.getUser(). */
-  authClient: ReturnType<typeof createClient>;
+  authClient: ReturnType<typeof createClient<any>>;
   /** Service-role client. Bypasses RLS - use for trusted reads/writes only. */
-  admin: ReturnType<typeof createClient>;
+  admin: ReturnType<typeof createClient<any>>;
 }
 
 /**
@@ -335,6 +335,7 @@ Deno.serve(async (req) => {
       authClient,
       admin,
     });
+    if (identity.profileMissing) return json({ error: "Account profile required" }, 403);
     const role = ROLE_DISPLAY[identity.role] ?? null;
 
     const body = await req.json().catch(() => ({}));
@@ -552,6 +553,10 @@ Deno.serve(async (req) => {
         : canUseWallet && requestedMethod !== "paystack";
 
       const paymentMethod = useWallet ? "wallet" : "paystack";
+      if (!useWallet) {
+        const { data, error } = await admin.rpc("payment_gateways_for", { p_user: user.id });
+        if (error || !data?.paystack) return json({ error: "Paystack unavailable" }, 403);
+      }
       const reference = `afa_${Date.now()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
       const superAgentId = isSuperAgent ? user.id : identity.superAgentId;
 

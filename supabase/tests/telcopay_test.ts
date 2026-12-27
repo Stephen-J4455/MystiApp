@@ -1,4 +1,9 @@
-import { checkedStatus, handle, signed } from "../functions/telcopay/index.ts";
+import {
+  checkedStatus,
+  collectionFailure,
+  handle,
+  signed,
+} from "../functions/telcopay/index.ts";
 function assert(ok: unknown) {
   if (!ok) throw Error("Assertion failed");
 }
@@ -47,6 +52,33 @@ Deno.test("Settlement rejects mismatched payment details", () => {
     type: "collection",
   };
   assert(checkedStatus(t, valid) === "successful");
+  const sandbox = { ...t, amount: 102 };
+  assert(
+    checkedStatus(sandbox, { ...valid, amount: 1.04, fee: 0.02 }) ===
+      "successful",
+  );
+  for (
+    const status of ["cancelled", "canceled", "declined", "rejected", "expired"]
+  ) {
+    assert(checkedStatus(t, { ...valid, status, amount: 0 }) === "failed");
+  }
+  assert(
+    collectionFailure({
+      status: "failed",
+      failure_reason: "CANCELLED_BY_USER",
+    }) === "cancelled",
+  );
+  assert(
+    collectionFailure({ status: "failed", reason: "Customer canceled" }) ===
+      "cancelled",
+  );
+  assert(
+    collectionFailure({ status: "pending", reason: "cancelled" }) === undefined,
+  );
+  assert(
+    collectionFailure({ status: "failed", reason: "not cancelled" }) ===
+      undefined,
+  );
   assert(
     checkedStatus(t, { ...valid, status: "pending", amount: 0 }) === "pending",
   );
@@ -56,12 +88,16 @@ Deno.test("Settlement rejects mismatched payment details", () => {
   for (
     const change of [
       { reference: "COL-other" },
+      { reference: "COL-other", status: "cancelled" },
       { reference: "COL-other", status: "pending", amount: 0 },
       { currency: "USD", status: "pending" },
       { status: "successful", amount: 0 },
       { reference: "COL-other", status: "failed", amount: 0 },
       { status: "failed", type: "disbursement" },
       { amount: 150 },
+      { amount: 150.52, fee: 0.01 },
+      { amount: 150.52 },
+      { amount: 150.48, fee: 0.02 },
       { currency: "USD" },
       { status: "unknown" },
       { type: "disbursement" },
@@ -83,18 +119,63 @@ Deno.test("Retries keep the same provider key, sandbox status verifies server-si
     SUPABASE_SERVICE_ROLE_KEY: "fixture",
     TEST_TELCOPAY_KEY: "tpk_test_fixture",
     TEST_TELCOPAY_PAYOUTS: "enabled",
+    TELCOPAY_STOREFRONT_TOKEN: "fixture-store",
+    JEHUCA_API_KEY: "fixture",
   };
   const saved = Object.keys(env).map((k) => [k, Deno.env.get(k)] as const);
   for (const [k, v] of Object.entries(env)) Deno.env.set(k, v);
   const keys: string[] = [];
   let polls = 0;
+  let allow = false, owner = "agent-owner";
   let row: Record<string, unknown> = {}, role = "super_agent", settlements = 0;
   globalThis.fetch = async (url, opts) => {
     const path = String(url);
     const json = Response.json;
     const body = JSON.parse(String(opts?.body ?? "null"));
     if (path.endsWith("/auth/v1/user")) return json({ id: "fixture" });
-    if (path.includes("user_profiles?")) return json([{ role }]);
+    if (path.includes("user_profiles?")) {
+      return json([{ role, super_agent_id: owner }]);
+    }
+    if (path.endsWith("rpc/payment_gateways_for")) {
+      return json({
+        telcopay: allow ||
+          (role === "super_agent" && body.p_user === "fixture"),
+      });
+    }
+    if (path.includes("normal_user_package_pricing")) {
+      return json([{
+        provider: "jehuca",
+        package_id: "A",
+        network: "MTN",
+        base_price: 10,
+      }]);
+    }
+    if (path.includes("data_provider_settings")) {
+      return json([{ jehuca_enabled: true }]);
+    }
+    if (path.endsWith("/packages")) {
+      return json({
+        payload: [{
+          id: "A",
+          network: "MTN",
+          type: "Data",
+          size: 1,
+          price: 800,
+        }],
+      });
+    }
+    if (path.includes("mysti_store_payment_catalog")) {
+      return json([{
+        network: "MTN",
+        price_pesewas: 1000,
+        catalog_key: "jehuca:A",
+        bundle: "1GB",
+      }]);
+    }
+    if (path.endsWith("rpc/mysti_store_reserve_charged_payment")) {
+      assert(body.p_is_test === true && body.p_expected_charge === 20);
+      return json("accepted");
+    }
     if (path.includes("payment_charge_settings")) {
       return json([{ wallet_topup_percent: 2 }]);
     }
@@ -146,6 +227,7 @@ Deno.test("Retries keep the same provider key, sandbox status verifies server-si
       handle(
         new Request("https://fixture.invalid/functions/v1/telcopay-test", {
           method: "POST",
+          headers: { "x-store-token": "fixture-store" },
           body: JSON.stringify({
             kind,
             action,
@@ -154,22 +236,43 @@ Deno.test("Retries keep the same provider key, sandbox status verifies server-si
             network: "mtn",
             amount,
             name: "Fixture User",
+            slug: "fixture",
+            offer: "11111111-1111-4111-8111-111111111111",
+            price: 1000,
+            charge: 20,
+            email: "fixture@example.org",
+            pricing: 1,
+            product: "A",
+            provider: "jehuca",
+            phone: "0244000000",
           }),
         }),
       );
     assert((await call("prepare", "payout")).status === 400);
+    assert((await call("prepare", "store")).status === 403);
+    for (role of ["normal_user", "sub_agent", "agent", "admin"]) {
+      assert((await call("prepare", "wallet")).status === 403);
+      assert((await call("prepare", "data")).status === 403);
+    }
+    role = "super_agent";
     assert((await call("prepare", "wallet", 0.99)).status === 400);
     const minimum = await (await call("prepare", "wallet", 1)).json();
     assert(minimum.status === "review" && minimum.amount === 1.02);
     assert((await call("prepare", "wallet", 5000.01)).status === 400);
     const ticket = await (await call("prepare")).json();
     assert(ticket.sandbox && ticket.amount === 10.2);
+    role = "sub_agent";
+    assert((await call("confirm")).status === 403);
+    assert(Number(keys.length) === 0);
+    role = "super_agent";
     assert((await call("confirm")).status === 503);
     assert((await call("confirm")).ok);
     assert(
       keys.length === 2 && keys[0] === keys[1] &&
         keys[0] === ("mysti-" + ticket.id),
     );
+    // A demoted payer can still reconcile an already submitted payment.
+    role = "sub_agent";
     const pending = await call("status");
     assert(
       pending.status === 200 && (await pending.json()).status === "pending",
@@ -178,12 +281,56 @@ Deno.test("Retries keep the same provider key, sandbox status verifies server-si
     assert((await (await call("status")).json()).status === "successful");
     await call("status");
     assert(settlements === 1);
+    row.status = "pending";
+    const mockFetch = globalThis.fetch;
+    globalThis.fetch = async (url, opts) => {
+      if (String(url).includes("route=status")) {
+        return Response.json({
+          data: {
+            reference: "COL-test",
+            currency: "GHS",
+            type: "collection",
+            status: "cancelled",
+            amount: 0,
+          },
+        });
+      }
+      return mockFetch(url, opts);
+    };
+    const cancelled = await (await call("status")).json();
+    assert(
+      cancelled.status === "failed" && cancelled.failureReason === "cancelled",
+    );
+    assert((await (await call("status")).json()).failureReason === "cancelled");
+    assert(Number(settlements) === 2);
     role = "admin";
     assert(
       (await (await call("prepare", "payout")).json()).name === "Verified Name",
     );
     role = "user";
     assert((await call("confirm", "payout")).status === 400);
+    globalThis.fetch = mockFetch;
+    for (const kind of ["wallet", "data", "store"]) {
+      role = kind === "wallet" ? "sub_agent" : "normal_user";
+      allow = true;
+      const review = await (await call("prepare", kind)).json();
+      assert(
+        review.status === "review" && review.sandbox && review.amount === 10.2,
+      );
+      allow = false;
+      assert((await call("confirm", kind)).status === 403);
+      allow = true;
+      if (kind === "wallet") {
+        owner = "new-owner";
+        assert((await call("confirm", kind)).status === 403);
+        owner = "agent-owner";
+      }
+      assert((await (await call("confirm", kind)).json()).status === "pending");
+      allow = false;
+      assert(
+        (await (await call("status", kind)).json()).status === "successful",
+      );
+    }
   } finally {
     globalThis.fetch = original;
     for (const [k, v] of saved) {

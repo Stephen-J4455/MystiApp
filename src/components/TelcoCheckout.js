@@ -43,6 +43,7 @@ export default function TelcoCheckout({ input, onSuccess }) {
   const numberField = useRef(null);
   const {
     ticket: t,
+    delayed,
     name,
     setName,
     appName,
@@ -76,9 +77,18 @@ export default function TelcoCheckout({ input, onSuccess }) {
     {
       review: "Review payment",
       sending: busy ? "Sending request" : "Request unconfirmed",
-      pending: error ? "Status check paused" : "Awaiting confirmation",
+      pending: error
+        ? "Status check paused"
+        : delayed
+          ? "No final response yet"
+          : "Awaiting confirmation",
       successful: "Payment successful",
-      failed: "Payment failed",
+      failed:
+        {
+          cancelled: "Payment cancelled",
+          declined: "Payment declined",
+          expired: "Payment expired",
+        }[t?.failureReason] || "Payment failed",
       expired: "Review expired",
       reversed: "Payment reversed",
     }[stage] || "Mobile money";
@@ -154,9 +164,11 @@ export default function TelcoCheckout({ input, onSuccess }) {
   const hint = pending
     ? error
       ? "Keep this reference and check the same payment again."
-      : sandbox
-        ? "Checking the sandbox result. A phone prompt may not appear."
-        : "Approve the prompt on your phone. We’ll check automatically."
+      : delayed
+        ? "Telco Pay still reports this request as pending. If you cancelled on your phone, you can stop waiting and check later. Avoid paying twice."
+        : sandbox
+          ? "Checking the sandbox result. A phone prompt may not appear."
+          : "Approve the prompt on your phone. We’ll check automatically."
     : sending
       ? "Retry only this request to avoid a duplicate payment."
       : stage === "expired"
@@ -458,11 +470,14 @@ export default function TelcoCheckout({ input, onSuccess }) {
                   ]}
                 >
                   <Text style={[s.body, { color: c.textSecondary }]}>
-                    {review ? "Total including fees" : "Payment amount"}
+                    {t.providerTotal ? "MoMo total" : "Mysti payment amount"}
                   </Text>
                   <Text style={[s.amount, { color: c.textPrimary }]}>
-                    GHS {t.amount.toFixed(2)}
+                    GHS {(t.providerTotal ?? t.amount).toFixed(2)}
                   </Text>
+                  {review && <Text style={[s.body, { color: c.textSecondary }]}>
+                    Telco Pay may add a fee. Check the final total on your MoMo prompt before approving.
+                  </Text>}
                   <View
                     style={{ height: 1, backgroundColor: c.hairlineStrong }}
                   />

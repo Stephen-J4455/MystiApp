@@ -31,6 +31,7 @@ import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { ThemedScreen, themedStyles } from "../components/ui";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import TelcoCheckout from "../components/TelcoCheckout";
+import { usePaymentGateways } from "../hooks/usePaymentGateways";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   fetchPaymentChargeSettings,
@@ -180,6 +181,8 @@ export default function WalletTopUpScreen({ navigation }) {
   // view of their balance; funding stays blocked, because
   // `verify-payment` will not let a non-super-agent spend it.
   const [isFormerSuperAgent, setIsFormerSuperAgent] = useState(false);
+  const gateways = usePaymentGateways();
+  const showTelcoPay = gateways.telcopay && !isFormerSuperAgent;
   // A SUB-AGENT funding their super agent's wallet. Distinct from
   // `isSuperAgentUser`: this account does NOT own the wallet, cannot spend
   // from it, and is spending real money into someone else's balance - so the
@@ -489,15 +492,7 @@ export default function WalletTopUpScreen({ navigation }) {
         return;
       }
       setUserEmail(user.email);
-      // `app_metadata` ONLY, never `user_metadata`. `admin-users.setUserRole`
-      // mirrors the role into both stores and migration 20260928_001
-      // backfilled the store, so the authoritative value is present here;
-      // `user_metadata` is the self-writable one and must not decide a role.
-      const normalizedRole = String(
-        user?.app_metadata?.role || "",
-      ).toLowerCase();
-      const isSuperAgentRole =
-        normalizedRole === "superagent" || normalizedRole === "super_agent";
+
 
       // A demoted Super Agent keeps their wallet. `super_agent_wallets` is
       // keyed on `super_agent_id` and its RLS is `super_agent_id =
@@ -534,6 +529,7 @@ export default function WalletTopUpScreen({ navigation }) {
       }
 
       const profileRole = String(profile?.role || "").toLowerCase();
+      const isSuperAgentRole = profileRole === "super_agent" || profileRole === "superagent";
       const assignedSuperAgentId = profile?.super_agent_id || null;
       const assignedSuperAgentName = profile?.full_name || "";
       // `business_name` lives on the profile too, and is the ONLY source now
@@ -740,6 +736,7 @@ export default function WalletTopUpScreen({ navigation }) {
   };
 
   const handleTopUp = async () => {
+    if (!gateways.paystack) return;
     const numericAmount = parseFloat(amount);
     if (!amount || Number.isNaN(numericAmount)) {
       showError("Invalid Amount", "Please enter a valid amount");
@@ -947,7 +944,11 @@ export default function WalletTopUpScreen({ navigation }) {
             </View>
 
             <View style={styles.limitInfo}>
-              <Text style={styles.limitText}>Minimum · Telco Pay GHS 1 · Paystack GHS {MIN_AMOUNT}</Text>
+              <Text style={styles.limitText}>
+                {showTelcoPay
+                  ? gateways.paystack ? `Minimum · Telco Pay GHS 1 · Paystack GHS ${MIN_AMOUNT}` : "Minimum GHS 1"
+                  : gateways.paystack ? `Minimum GHS ${MIN_AMOUNT}` : gateways.message}
+              </Text>
               <View style={styles.limitDot} />
               <Text style={styles.limitText}>Maximum Ghc 5,000</Text>
             </View>
@@ -986,10 +987,11 @@ export default function WalletTopUpScreen({ navigation }) {
               </View>
             ) : null}
 
-            {!isFormerSuperAgent && (
+            {showTelcoPay && (
               <TelcoCheckout input={{ kind: "wallet", amount }}
                 onSuccess={() => { fetchUserData(); loadTopUpHistory(true); setAmount(""); }} />
             )}
+            {gateways.paystack && <>
             <TouchableOpacity
               style={[
                 styles.payButton,
@@ -1017,7 +1019,7 @@ export default function WalletTopUpScreen({ navigation }) {
                     ? "Top-up unavailable"
                     : fundsSuperAgent
                       ? "Fund wallet"
-                      : "Continue to payment"}
+                      : "Pay with Paystack"}
                   {!loading && !isFormerSuperAgent ? (
                     <Ionicons
                       name="arrow-forward"
@@ -1034,6 +1036,7 @@ export default function WalletTopUpScreen({ navigation }) {
                 Secure payment powered by Paystack
               </Text>
             </View>
+            </>}
             {fundsSuperAgent && (
               <Text dataSet={{ desktopSpan: "true" }} style={styles.fundingNote}>
                 {superAgentName ? (

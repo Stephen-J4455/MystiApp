@@ -123,6 +123,10 @@ Deno.serve(async (request) => {
         email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json("invalid", 400);
 
     const isTest = new URL(request.url).pathname.split("/").filter(Boolean).at(-1)?.endsWith("-test") === true;
+    const methods = await database<{paystack:boolean}>("rpc/payment_gateways_for", {
+      method: "POST", body: JSON.stringify({p_user: null}),
+    });
+    if (!methods.paystack) return json("payment_unavailable", 403);
     const secret = readSecret(isTest ? "TEST_PAYSTACK_SECRET_KEY" : "PAYSTACK_SECRET_KEY");
     if (!secret.startsWith(isTest ? "sk_test_" : "sk_live_")) return json("payment_unavailable", 503);
 

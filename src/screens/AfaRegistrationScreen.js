@@ -21,6 +21,7 @@ import { getEdgeFunctionName } from "../lib/env";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
 import { useNotification } from "../contexts/NotificationContext";
 import { useProfile } from "../contexts/ProfileContext";
+import { usePaymentGateways } from "../hooks/usePaymentGateways";
 import { useDockBottomPadding } from "../hooks/useDockBottomPadding";
 import { getEdgeFunctionErrorMessage } from "../lib/edgeFunctions";
 import { getGhanaPhoneError, sanitizeGhanaPhone } from "../lib/ghanaPhone";
@@ -110,7 +111,10 @@ export default function AfaRegistrationScreen({ navigation }) {
   // which matters when their mirrored balance is empty but they still need to
   // register. A super agent cannot: a registration they are entitled to buy
   // from their own wallet is always bought from that wallet.
-  const [paymentMethod, setPaymentMethod] = useState("wallet");
+  const gateways = usePaymentGateways();
+  const [choice, setPaymentMethod] = useState("wallet");
+  const paymentMethod = gateways.paystack ? choice : "wallet";
+  const unavailable = !canPayFromWallet && !gateways.paystack;
 
   const loadRegistration = useCallback(async () => {
     try {
@@ -774,7 +778,7 @@ export default function AfaRegistrationScreen({ navigation }) {
                 A sub agent gets the choice because their mirrored balance can
                 be empty while they still need to register, and a wallet-only
                 path would leave them stuck. */}
-            {canPayFromWallet && !isSuperAgent ? (
+            {canPayFromWallet && !isSuperAgent && gateways.paystack ? (
               <View style={styles.methodToggle}>
                 {[
                   {
@@ -822,9 +826,9 @@ export default function AfaRegistrationScreen({ navigation }) {
             ) : null}
 
             <TouchableOpacity dataSet={{ desktopSpan: "true" }}
-              style={[styles.payButton, submitting && styles.disabled]}
+              style={[styles.payButton, (submitting || unavailable) && styles.disabled]}
               onPress={submitRegistration}
-              disabled={submitting}
+              disabled={submitting || unavailable}
             >
               <Ionicons
                 name={canPayFromWallet ? "wallet" : "shield-checkmark"}
@@ -832,7 +836,7 @@ export default function AfaRegistrationScreen({ navigation }) {
                 color={c.onAccent}
               />
               <Text style={styles.payButtonText}>
-                {submitting
+                {unavailable ? gateways.message : submitting
                   ? "Processing..."
                   : canPayFromWallet && paymentMethod === "wallet"
                     ? "Register from Wallet"
