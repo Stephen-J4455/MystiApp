@@ -33,7 +33,7 @@ const methods = ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"];
 const publicOperations = ["packages", "wallet", "orders", "orders/status", "topups", "topups/verify", "unknown"];
 const sessionOperations = [
   "overview", "issue", "revoke", "ledger", "list", "orders", "monitor", "resolve",
-  "package_status", "provider_products", "save_package", "refreshStatuses",
+  "package_status", "provider_products", "save_package", "refreshStatuses", "set_status",
 ];
 type Event = {
   service: string; operation: string; method: string; status: number;
@@ -244,7 +244,8 @@ async function dispatch(phone: string, reference: string, pkg: NonNullable<Await
   if (!bisdel && ["failed", "rejected"].includes(
     String(jehucaOrder?.packages?.[0]?.status ?? jehucaOrder?.status).trim().toLowerCase())) return null;
   const orderId = bisdel
-    ? data.data?.order_id ?? data.data?.reference ?? data.data?.order_reference
+    ? data.data?.order_reference || data.data?.reference || data.order_reference || data.reference ||
+      data.data?.order_id || data.order_id
     : jehucaOrder?.orderId ?? data.orderId ?? jehucaOrder?.id;
   return typeof orderId === "number" || (typeof orderId === "string" && orderId.trim()) ? String(orderId) : null;
 }
@@ -254,6 +255,7 @@ type Order = {
   order_id: string; owner_id: string; package_id: string; phone: string;
   status: string; price_pesewas: number; created_at: string; payload_digest?: string;
   provider_order_id?: string;
+  admin_status?: string | null;
   provider_status?: string | null;
   provider_status_checked_at?: string | null;
 };
@@ -288,7 +290,7 @@ async function readProviderStatus(provider: Provider, reference: string) {
   if (bisdel ? data?.status !== "success" : data?.status === false || data?.success === false) return null;
   const entry = bisdel ? data?.data : Array.isArray(data?.payload) ? data.payload[0] : data?.payload;
   const statuses = {
-    pending: "processing", queued: "processing", in_progress: "processing", processing: "processing",
+    pending: "processing", accepted: "processing", queued: "processing", in_progress: "processing", processing: "processing",
     success: "completed", successful: "completed", complete: "completed", completed: "completed",
     fulfilled: "delivered", delivered: "delivered",
     failure: "failed", failed: "failed", rejected: "failed",
@@ -304,7 +306,9 @@ async function readProviderStatus(provider: Provider, reference: string) {
 
 async function partnerOrderStatus(order: Order, isTest: boolean, scope: string) {
   const internal = displayedStatus(order);
-  if (isTest || internal === "refunded" || !order.provider_order_id) return internal;
+  if (internal === "refunded" || internal === "delivered") return internal;
+  if (order.admin_status) return order.admin_status;
+  if (isTest || !order.provider_order_id) return internal;
   let reported: string | null = null;
   try {
     const provider = await database<Provider | null>("rpc/mysti_partner_status_provider", {
@@ -325,15 +329,16 @@ async function partnerOrderStatus(order: Order, isTest: boolean, scope: string) 
       );
       if (claimed.length) {
         const fresh = await readProviderStatus(provider, order.provider_order_id);
-        if (fresh) {
+        if (fresh && !(reported === "completed" && fresh === "processing")) {
           const updated = await database<Array<{ order_id: string }>>(
-            `${query}&status=neq.refunded&provider_status_checked_at=eq.${encodeURIComponent(claimedAt)}&select=order_id`,
+            `${query}&status=not.in.(delivered,refunded)&admin_status=is.null&provider_status_checked_at=eq.${encodeURIComponent(claimedAt)}&select=order_id`,
             { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ provider_status: fresh }) },
           );
           if (updated.length) reported = fresh;
           else {
             const [latest] = await database<Order[]>(query);
-            if (latest?.status === "refunded") return "refunded";
+            if (latest?.status === "refunded" || latest?.status === "delivered") return latest.status;
+            if (latest?.admin_status) return latest.admin_status;
             reported = latest?.provider_status ?? reported;
           }
         }
@@ -387,48 +392,55 @@ async function ledger(body: Data, scope: string, admin = false) {
   return json({ rows: rows.slice(0, page.limit), has_more: rows.length > page.limit });
 }
 
+function bundleLabel(bundle: string) {
+  const parts = bundle.split("·").map((part) => part.trim()).filter(Boolean);
+  const seen = new Set<string>();
+  return parts.filter((part) => {
+    const key = part.toLowerCase().replace(/\s+/g, "");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join(" · ");
+}
+
 async function adminOrders(body: Data, scope: string) {
   const page = pageFor(body);
   if (!page) return failure("invalid_page", 400);
   const status = body.status ?? "all";
   const filters = {
-    all: "", processing: "&status=eq.submitted",
-    pending: "&status=in.(dispatching,provider_review)&provider_order_id=is.null",
-    complete: "&or=(status.eq.delivered,provider_status.in.(completed,delivered))",
-    refunded: "&status=eq.refunded",
+    all: "", processing: "&display_status=eq.processing", pending: "&display_status=eq.pending",
+    complete: "&display_status=in.(completed,delivered)", cancelled: "&display_status=eq.cancelled",
+    failed: "&display_status=eq.failed", refunded: "&display_status=eq.refunded",
   };
   if (typeof status !== "string" || !Object.hasOwn(filters, status)) return failure("invalid_status", 400);
-  const rows = await database<Array<Order & Data>>(
-    `mysti_partner_orders?select=order_id,owner_id,package_id,phone,new_number,price_pesewas,status,provider_order_id,provider_status,created_at,user_profiles(full_name,business_name)&${scope}${filters[status as keyof typeof filters]}&order=created_at.desc,order_id.desc&${page.query}`,
+  const rows = await database<Array<Order & { package: Quote | null }>>(
+    `mysti_partner_admin_orders?${scope}${filters[status as keyof typeof filters]}&order=created_at.desc,order_id.desc&${page.query}`,
   );
-  const orders = rows.slice(0, page.limit);
-  const ids = [...new Set(orders.map((row) => row.package_id).filter((id) => uuid.test(id)))];
-  const packages = ids.length
-    ? await database<Array<Pick<Quote, "id" | "provider" | "network" | "bundle">>>(
-      `mysti_partner_packages?select=id,provider,network,bundle&${scope}&id=in.(${ids.join(",")})`,
-    ) : [];
-  const byId = new Map(packages.map((item) => [item.id, item]));
-  const rules = scope === "is_test=is.false"
-    ? await database<Array<{ provider: Provider }>>("mysti_order_status_display?select=provider&audience=eq.api&source=eq.provider")
-    : [];
-  const autoProviders = new Set(rules.map((rule) => rule.provider));
-  const displayed = orders.map((order) => {
-    const pkg = byId.get(order.package_id) ?? null;
-    const internal = displayedStatus(order);
-    const providerStatus = internal !== "refunded" && pkg && autoProviders.has(pkg.provider)
-      ? order.provider_status : null;
-    return {
-      ...order, status: internal, package: pkg,
-      display_status: !order.provider_order_id && ["dispatching", "provider_review"].includes(internal)
-        ? "pending" : providerStatus === "refunded" ? "failed" : providerStatus ?? internal,
-    };
-  });
   return json({
-    rows: displayed.filter((order) => status === "complete"
-      ? ["completed", "delivered"].includes(order.display_status)
-      : status !== "processing" || ["dispatching", "submitted", "provider_review", "processing"].includes(order.display_status)),
+    rows: rows.slice(0, page.limit).map((row) => ({
+      ...row, status: displayedStatus(row),
+      package: row.package && { ...row.package, bundle: bundleLabel(row.package.bundle) },
+    })),
     has_more: rows.length > page.limit,
   });
+}
+
+async function setPartnerStatus(body: Data, environment: string) {
+  const allowed = ["pending", "processing", "completed", "delivered", "failed", "cancelled"];
+  const valid = (value: unknown) => value === null || (typeof value === "string" && allowed.includes(value));
+  if (typeof body.order_id !== "string" || !uuid.test(body.order_id) ||
+      !valid(body.status) || !valid(body.previous)) return failure("invalid_status", 400);
+  const previous = body.previous === null ? "is.null" : "eq." + body.previous;
+  // Match the two-minute dispatch grace period used by displayedStatus and resolution.
+  const cutoff = encodeURIComponent(new Date(Date.now() - 120_000).toISOString());
+  const editable = `or=(status.in.(submitted,provider_review),and(status.eq.dispatching,created_at.lt.${cutoff}))`;
+  const changed = await database<Order[]>(
+    `mysti_partner_orders?${environment}&order_id=eq.${body.order_id}&admin_status=${previous}&${editable}&select=order_id`,
+    { method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify({ admin_status: body.status }) },
+  );
+  if (!changed.length) return failure("order_changed_refresh_and_try_again", 409);
+  return json({ updated: true });
 }
 
 async function monitor(body: Data, scope: string) {
@@ -698,14 +710,18 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
   }
 
   if (body?.action === "orders") return await adminOrders(body, environment);
+  if (body?.action === "set_status") return await setPartnerStatus(body, environment);
   if (body?.action === "refreshStatuses") {
     if (isTest) return json({ statuses: {} });
     const cutoff = new Date(Date.now() - 14 * 86_400_000).toISOString();
     const rows = await database<Order[]>(
-      `mysti_partner_orders?${environment}&status=neq.refunded&provider_order_id=not.is.null&or=(provider_status.is.null,provider_status.neq.delivered)&created_at=gte.${encodeURIComponent(cutoff)}&order=created_at.desc&limit=12`,
+      `mysti_partner_admin_orders?${environment}&auto_enabled=is.true&admin_status=is.null&status=in.(submitted,provider_review)&provider_order_id=not.is.null&or=(provider_status.is.null,provider_status.neq.delivered)&created_at=gte.${encodeURIComponent(cutoff)}&order=provider_status_checked_at.asc.nullsfirst,created_at.desc&limit=12`,
     );
     const statuses = Object.fromEntries(await Promise.all(rows.map(async (order) =>
       [order.order_id, await partnerOrderStatus(order, isTest, environment)] as const)));
+    for (const id in statuses) {
+      if (["submitted", "provider_review"].includes(statuses[id])) statuses[id] = "processing";
+    }
     return json({ statuses });
   }
   if (body?.action === "ledger") return await ledger(body, environment, true);
@@ -715,9 +731,10 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
     const [keys, recent, packages] = await Promise.all([
       database(`mysti_partner_keys?select=owner_id,key_hint,issued_at,revoked_at,user_profiles(full_name,business_name)&${environment}&order=issued_at.desc&limit=100`),
       database<Order[]>(`mysti_partner_orders?select=order_id,price_pesewas,created_at,status,provider_order_id&${environment}&status=in.(dispatching,provider_review,submitted)&order=created_at.desc&limit=50`),
-      database(`mysti_partner_packages?select=id,provider,product_id,provider_network,network,bundle,price_pesewas,active&${environment}&order=network,price_pesewas,id`),
+      database<Quote[]>(`mysti_partner_packages?select=id,provider,product_id,provider_network,network,bundle,price_pesewas,active&${environment}&order=network,price_pesewas,id`),
     ]);
-    return json({ keys, packages, orders: recent.map((order) => ({ ...order, status: displayedStatus(order) })) });
+    return json({ keys, packages: packages.map((pkg) => ({ ...pkg, bundle: bundleLabel(pkg.bundle) })),
+      orders: recent.map((order) => ({ ...order, status: displayedStatus(order) })) });
   }
   if (body?.action === "resolve" && typeof body.order_id === "string" && uuid.test(body.order_id) &&
       (body.status === "delivered" || body.status === "refunded")) {
@@ -759,7 +776,7 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
         method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
         body: JSON.stringify({
           is_test: isTest, provider, product_id: product.id, provider_network: product.network,
-          network: networkKey(product.network), bundle: `${product.size}GB · ${product.type}`,
+          network: networkKey(product.network), bundle: bundleLabel(`${product.size}GB · ${product.type}`),
           price_pesewas: price, active: true,
         }),
       });
@@ -799,10 +816,10 @@ async function handleRequest(request: Request, isTest: boolean, resource?: strin
     const scope = `owner_id=eq.${partner.owner_id}&is_test=is.${isTest}`;
     if (resource === "wallet" && !id && request.method === "GET") return json(await wallet(partner.owner_id, isTest));
     if (resource === "packages" && !id && request.method === "GET") {
-      const packages = await database(
+      const packages = await database<Quote[]>(
         `mysti_partner_packages?select=id,network,bundle,price_pesewas&is_test=is.${isTest}&active=is.true&order=network,price_pesewas,id`,
       );
-      return json({ packages, currency: "GHS" });
+      return json({ packages: packages.map((pkg) => ({ ...pkg, bundle: bundleLabel(pkg.bundle) })), currency: "GHS" });
     }
     if (resource === "orders" && !action) return await orders(request, partner, isTest, scope, id);
     if (resource === "topups") return await topups(request, partner, isTest, scope, id, action);
@@ -817,7 +834,7 @@ async function handleRequest(request: Request, isTest: boolean, resource?: strin
   }
 }
 
-Deno.serve(async (request) => {
+export async function handle(request: Request) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const segments = new URL(request.url).pathname.split("/").filter(Boolean);
@@ -851,5 +868,7 @@ Deno.serve(async (request) => {
   else await recording;
   response.headers.set("X-Request-Id", trace.id);
   return response;
-});
+}
+
+if (import.meta.main) Deno.serve(handle);
 
