@@ -34,6 +34,7 @@ import { WebView } from "react-native-webview";
 import { invokeEdgeFunction } from "../lib/edgeFunctions.js";
 import { Modal } from "react-native";
 import { usePaystackPayment } from "../hooks/usePaystackPayment";
+import { toPesewas } from "../lib/pesewas";
 import { getPaystackPublicKey } from "../lib/supabase";
 import { getEdgeFunctionName } from "../lib/env";
 import { getProviderDisplayName } from "../lib/providerDisplay";
@@ -152,6 +153,7 @@ export default function DataScreen({ navigation, route }) {
   const [loading, setLoading] = useState(true);
   const [paystackModalVisible, setPaystackModalVisible] = useState(false);
   const [nativeCheckoutReference, setNativeCheckoutReference] = useState(null);
+  const [checkoutReady, setCheckoutReady] = useState(false);
   const [directPaystackRequested, setDirectPaystackRequested] = useState(false);
   const [recipientModalVisible, setRecipientModalVisible] = useState(false);
   // Super agents buy straight from their own wallet: no Paystack, no
@@ -596,9 +598,9 @@ export default function DataScreen({ navigation, route }) {
     return {
       reference: `ref_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       email: userEmail,
-      amount: Math.floor(payableAmount * 100),
+      amount: toPesewas(payableAmount),
       transactionCharge: paymentBreakdown
-        ? Math.floor(paymentBreakdown.mainAccountAmount * 100)
+        ? toPesewas(paymentBreakdown.mainAccountAmount)
         : null,
       currency: "GHS",
       publicKey: paystackPublicKey,
@@ -670,6 +672,7 @@ export default function DataScreen({ navigation, route }) {
     if (Platform.OS === "web") return;
     if (!paystackModalVisible) {
       setNativeCheckoutReference(null);
+      setCheckoutReady(false);
       return;
     }
     if (!paystackConfig?.publicKey || nativeCheckoutReference) return;
@@ -1693,7 +1696,6 @@ export default function DataScreen({ navigation, route }) {
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Paystack Payment</title>
-        <script src="https://js.paystack.co/v1/inline.js"></script>
         <style>
           :root {
             --primary: #006769;
@@ -1830,6 +1832,19 @@ export default function DataScreen({ navigation, route }) {
             transform: scale(0.98);
             box-shadow: 0 4px 10px rgba(0, 103, 105, 0.2);
           }
+          .pay-button:disabled::before {
+            content: '';
+            display: inline-block;
+            width: 14px;
+            height: 14px;
+            margin-right: 10px;
+            vertical-align: middle;
+            border: 2px solid #ffffff66;
+            border-top-color: white;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+          }
+          @keyframes spin { to { transform: rotate(360deg); } }
           .cancel-button {
             margin-top: 20px;
             padding: 10px 20px;
@@ -1893,9 +1908,10 @@ export default function DataScreen({ navigation, route }) {
               : ""
           }
           
-          <button id="paystack-button" class="pay-button">
-            Pay with Paystack
+          <button id="paystack-button" class="pay-button" disabled>
+            Loading Paystack…
           </button>
+          <div id="payment-error" role="alert"></div>
           
           <button onclick="window.ReactNativeWebView.postMessage(JSON.stringify({type: 'cancel'}))" class="cancel-button">
             Cancel Transaction
@@ -1907,11 +1923,45 @@ export default function DataScreen({ navigation, route }) {
         </div>
  
         <script>
-          document.getElementById('paystack-button').onclick = function() {
+          var payButton = document.getElementById('paystack-button');
+          var paymentError = document.getElementById('payment-error');
+          function loadPaystack() {
+            payButton.disabled = true;
+            payButton.textContent = 'Loading Paystack…';
+            paymentError.textContent = '';
+            var sdk = document.createElement('script');
+            var timer = setTimeout(loadFailed, 15000);
+            function loadFailed() {
+              clearTimeout(timer);
+              sdk.onload = sdk.onerror = null;
+              sdk.remove();
+              paymentError.textContent = 'Could not load Paystack. Check your connection and try again.';
+              payButton.textContent = 'Retry';
+              payButton.onclick = loadPaystack;
+              payButton.disabled = false;
+              window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
+            }
+            sdk.onerror = loadFailed;
+            sdk.onload = function() {
+              clearTimeout(timer);
+              if (!window.PaystackPop) return loadFailed();
+              payButton.textContent = 'Pay with Paystack';
+              payButton.onclick = openPayment;
+              payButton.disabled = false;
+              window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
+            };
+            sdk.src = 'https://js.paystack.co/v1/inline.js';
+            document.head.appendChild(sdk);
+          }
+          loadPaystack();
+          function openPayment() {
+            payButton.disabled = true;
+            payButton.textContent = 'Opening Paystack…';
+            paymentError.textContent = '';
             var setupOptions = {
               key: '${safeKey}',
               email: '${safeEmail}',
-              amount: ${amount * 100},
+              amount: ${toPesewas(amount)},
               currency: 'GHS',
               ref: '${safeRef}',
               callback: function(response) {
@@ -1928,9 +1978,14 @@ export default function DataScreen({ navigation, route }) {
             };
             ${safeSub ? "setupOptions.subaccount = '" + safeSub + "';" : ""}
             ${safeSub && transactionCharge ? `setupOptions.transaction_charge = ${transactionCharge};` : ""}
-            var handler = PaystackPop.setup(setupOptions);
-            handler.openIframe();
-          };
+            try {
+              PaystackPop.setup(setupOptions).openIframe();
+            } catch (error) {
+              payButton.disabled = false;
+              payButton.textContent = 'Pay with Paystack';
+              paymentError.textContent = 'Could not open Paystack. Please try again.';
+            }
+          }
         </script>
       </body>
       </html>
@@ -1977,6 +2032,24 @@ export default function DataScreen({ navigation, route }) {
   // `mintDim` is mid-tone and fails against the scrim in light mode; the hero
   // count needs a fixed bright mint that reads on near-black in both schemes.
   const heroAccent = heroImage ? "#5CF0C8" : c.mintDim;
+
+  const renderPaymentLoading = () => (
+    <View style={s.paymentLoading}>
+      <ActivityIndicator size="large" color={c.mintDim} />
+      <View style={s.paymentLoadingDetails}>
+        <Text style={s.paymentLoadingText} accessibilityLiveRegion="polite">
+          Preparing payment…
+        </Text>
+        <TouchableOpacity
+          accessibilityRole="button"
+          onPress={() => setPaystackModalVisible(false)}
+          style={{ padding: 12 }}
+        >
+          <Text style={{ color: c.mintDim, fontFamily: fonts.bodySemi }}>Cancel</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
 
   const renderBundlePlaceholders = () => (
     <View dataSet={{ desktopLayout: "dense" }} style={s.bundleList}>
@@ -2711,7 +2784,7 @@ export default function DataScreen({ navigation, route }) {
       ) : null}
 
       {selectedBundle && paystackModalVisible && (
-        <Modal visible={paystackModalVisible} animationType="slide" onRequestClose={() => setPaystackModalVisible(false)}>
+        <Modal visible={paystackModalVisible} animationType="fade" onRequestClose={() => setPaystackModalVisible(false)}>
           {Platform.OS === "web" ? (
             // Web implementation using Paystack inline SDK
             <View
@@ -2969,7 +3042,12 @@ export default function DataScreen({ navigation, route }) {
               </View>
             </View>
           ) : (
-            !nativeCheckoutReference ? <ActivityIndicator accessibilityLabel="Preparing payment" /> : <WebView
+            <View style={s.screen} collapsable={false}>
+            {nativeCheckoutReference && <WebView
+              onError={() => {
+                setPaystackModalVisible(false);
+                showError("Payment unavailable", "Could not load Paystack. Please try again.");
+              }}
               source={{
                 html: generatePaystackHTML(
                   getAgentPaymentBreakdown()?.grossAmount ||
@@ -2977,11 +3055,7 @@ export default function DataScreen({ navigation, route }) {
                   userEmail,
                   nativeCheckoutReference,
                   resolvedSubaccountCode,
-                  getAgentPaymentBreakdown()?.mainAccountAmount
-                    ? Math.floor(
-                        getAgentPaymentBreakdown().mainAccountAmount * 100,
-                      )
-                    : null,
+                  paystackConfig?.transactionCharge,
                   paystackPublicKey,
                   isAgent && !isSuperAgentUser
                     ? paystackSubaccount?.business_name
@@ -3005,6 +3079,11 @@ export default function DataScreen({ navigation, route }) {
               domStorageEnabled={true}
               onMessage={async (event) => {
                 const message = JSON.parse(event.nativeEvent.data);
+
+                if (message.type === "ready") {
+                  setCheckoutReady(true);
+                  return;
+                }
 
                 if (message.type === "success") {
                   setPaystackModalVisible(false);
@@ -3198,7 +3277,9 @@ export default function DataScreen({ navigation, route }) {
                   );
                 }
               }}
-            />
+            />}
+            {!checkoutReady && renderPaymentLoading()}
+            </View>
           )}
         </Modal>
       )}
@@ -3234,6 +3315,30 @@ const buildStyles = (c) =>
     screen: {
       flex: 1,
       backgroundColor: c.canvas,
+    },
+    paymentLoading: {
+      position: "absolute",
+      zIndex: 1,
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: c.canvas,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    paymentLoadingDetails: {
+      position: "absolute",
+      top: "50%",
+      left: 0,
+      right: 0,
+      paddingTop: 36,
+      alignItems: "center",
+    },
+    paymentLoadingText: {
+      color: c.textPrimary,
+      fontFamily: fonts.bodySemi,
+      fontSize: 16,
     },
     scrollContent: {
       paddingHorizontal: 20,
