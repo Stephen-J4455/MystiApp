@@ -33,7 +33,7 @@ const methods = ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD", "OPTIONS"];
 const publicOperations = ["packages", "wallet", "orders", "orders/status", "topups", "topups/verify", "unknown"];
 const sessionOperations = [
   "overview", "issue", "revoke", "ledger", "list", "orders", "monitor", "resolve",
-  "package_status", "provider_products", "save_package", "refreshStatuses", "set_status",
+  "package_status", "provider_products", "save_package", "refreshStatuses", "set_status", "cancel_refund",
 ];
 type Event = {
   service: string; operation: string; method: string; status: number;
@@ -127,6 +127,7 @@ async function recordGatewayEvent(request: Request, isTest: boolean) {
   return stored ? new Response(null, { status: 204 }) : failure("telemetry_unavailable", 503);
 }
 
+class RecipientUnderReview extends Error {}
 class DatabaseRequestError extends Error {
   constructor(path: string, status: number, readonly code?: string) {
     super(`Database request failed for ${path.split("?")[0]} (${status}${code ? `, ${code}` : ""})`);
@@ -142,6 +143,8 @@ async function database<T>(path: string, options: RequestInit = {}): Promise<T> 
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
+    if (path === "rpc/mysti_partner_purchase_with_cost" && body?.code === "23505" &&
+        String(body.message).includes('"dispatch_number"')) throw new RecipientUnderReview();
     const code = typeof body?.code === "string" && /^[A-Z0-9]{5,8}$/.test(body.code) ? body.code : undefined;
     throw new DatabaseRequestError(path, response.status, code);
   }
@@ -427,7 +430,39 @@ async function adminOrders(body: Data, scope: string) {
   });
 }
 
+async function cancelPartnerOrder(body: Data, isTest: boolean, actor: string) {
+  if (typeof body.order_id !== "string" || !uuid.test(body.order_id)) return failure("invalid_order", 400);
+  const [order] = await database<Array<Order & { package: Quote | null }>>(
+    `mysti_partner_admin_orders?is_test=is.${isTest}&order_id=eq.${body.order_id}`,
+  );
+  if (!order || !["submitted", "provider_review"].includes(displayedStatus(order)) ||
+      body.previous !== (order.admin_status ?? null) || body.reference !== (order.provider_order_id ?? null)) {
+    return failure("order_changed_refresh_and_try_again", 409);
+  }
+  const provider = order.package?.provider;
+  let outcome = "sandbox";
+  if (!isTest && order.provider_order_id) {
+    if (provider !== "bisdel" && provider !== "jehuca") return failure("provider_unverified", 409);
+    const current = await readProviderStatus(provider, order.provider_order_id).catch(() => null);
+    if (!current || !["failed", "cancelled", "refunded"].includes(current)) {
+      return failure("provider_unverified", 409);
+    }
+    outcome = current;
+  } else if (!isTest) {
+    if (body.confirmed_absent !== true) return failure("confirm_provider_absence", 409);
+    outcome = "absent";
+  }
+  const updated = await database<boolean>("rpc/mysti_partner_cancel_refund", {
+    method: "POST", body: JSON.stringify({
+      p_id: order.order_id, p_test: isTest, p_actor: actor, p_previous: body.previous,
+      p_ref: body.reference, p_provider: provider ?? null, p_outcome: outcome,
+    }),
+  });
+  return updated === true ? json({ updated, status: "refunded" }) : failure("refund_blocked", 409);
+}
+
 async function setPartnerStatus(body: Data, environment: string) {
+  if (body.status === "cancelled") return failure("use_cancel_refund", 409);
   const allowed = ["pending", "processing", "completed", "delivered", "failed", "cancelled"];
   const valid = (value: unknown) => value === null || (typeof value === "string" && allowed.includes(value));
   if (typeof body.order_id !== "string" || !uuid.test(body.order_id) ||
@@ -713,6 +748,7 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
   }
 
   if (body?.action === "orders") return await adminOrders(body, environment);
+  if (body?.action === "cancel_refund") return await cancelPartnerOrder(body, isTest, id);
   if (body?.action === "set_status") return await setPartnerStatus(body, environment);
   if (body?.action === "refreshStatuses") {
     if (isTest) return json({ statuses: {} });
@@ -740,7 +776,7 @@ async function sessionAction(request: Request, isTest: boolean, resource: "accou
       orders: recent.map((order) => ({ ...order, status: displayedStatus(order) })) });
   }
   if (body?.action === "resolve" && typeof body.order_id === "string" && uuid.test(body.order_id) &&
-      (body.status === "delivered" || body.status === "refunded")) {
+      body.status === "delivered") {
     const updated = await database<boolean>("rpc/mysti_partner_resolve", {
       method: "POST", body: JSON.stringify({ p_id: body.order_id, p_test: isTest, p_status: body.status }),
     });
@@ -828,6 +864,7 @@ async function handleRequest(request: Request, isTest: boolean, resource?: strin
     if (resource === "topups") return await topups(request, partner, isTest, scope, id, action);
     return failure("route_not_found", 404);
   } catch (error) {
+    if (error instanceof RecipientUnderReview) return failure("recipient_under_review", 409);
     console.error("Partner API request failed:", error instanceof Error ? error.message : "Unknown error");
     if (resource === "admin" && error instanceof DatabaseRequestError &&
         ["42P01", "42703", "PGRST200", "PGRST205"].includes(error.code ?? "")) {
